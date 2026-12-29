@@ -7,7 +7,7 @@ let R, scene, cam, sun, hemi, sky, city, beacon, myBus, myCar;
 const G = { mode: 'menu', time: 'dusk', t: 0, run: null, pause: false };
 const orb = { x: 5.9, z: -325.5, y: 0, az: -.2185, el: .66, d: 128, h: 0 }, want = { ...orb };
 const AERIAL = { n: { x: 5.9, z: -325.5, az: -.2185, el: .66, d: 128, fov: 57, h: 0 }, s: { x: 8, z: 319, az: .207, el: .601, d: 177, fov: 54, h: 0 } };
-const me = { x: -24.5, z: -345, y: .15, yaw: 0, pitch: 0, push: 0, safe: [-24.5, -345], vx: 0, vz: 0, aim: 0, foot: 0, bob: 0, qy: 0, qp: 0 }, look = { yaw: 0, pitch: 0, qy: 0, qp: 0 };
+const me = { x: -24.5, z: -345, y: .15, yaw: 0, pitch: 0, push: 0, safe: [-24.5, -345], vx: 0, vz: 0, turn: null, foot: 0, bob: 0, qy: 0, qp: 0 }, look = { yaw: 0, pitch: 0, qy: 0, qp: 0 };
 // 내 눈 자리(차 안 좌표): 카메라가 여기 놓이고, 브루미가 여기를 바라본다
 const EYE = { ride: [-.08, 1.98, -3.5], open: [-3.4, 1.95, -11.4], bus: [.63, 1.84, -1.86], car: [.36, 1.27, -2.16] };
 const key = {}, stick = { x: 0, y: 0 }, pedal = { go: 0, br: 0 };
@@ -40,8 +40,13 @@ function zone(x, z) {
 function walk(dt) {
   let f = (key.w ? 1 : 0) - (key.s ? 1 : 0), r = (key.d ? 1 : 0) - (key.a ? 1 : 0), m = Math.hypot(f, r); if (m > 1) { f /= m; r /= m; }
   { const q = Math.hypot(stick.x, stick.y); if (q > .14) { const g = Math.min(1, (q - .14) / .66) / q; f -= stick.y * g; r += stick.x * g; } m = Math.hypot(f, r); if (m > 1) { f /= m; r /= m; m = 1; } } // 가운데는 살짝 비워 두고, 끝까지 밀지 않아도 제 속도가 난다
-  // 시점은 내가 돌릴 때만 돈다. '목표 보기'를 누르면 한 번만 목표 쪽으로 돌아선다
-  if (me.aim) { if (ptr.size) me.aim = 0; const d = me.aim * (1 - Math.exp(-dt * 10)); me.yaw += d; me.aim -= d; me.pitch += (-.04 - me.pitch) * (1 - Math.exp(-dt * 10)); if (Math.abs(me.aim) < .004) me.aim = 0; }
+  // 새 목표가 생기면 부드럽게 한 번만 그쪽으로 돌아선다. 그 뒤에는 내가 끌거나 '목표 보기'를 누를 때만 돈다
+  if (me.turn && goal) {
+    const q = me.turn, b = Math.atan2(me.x - goal.x, me.z - goal.z) - me.yaw, a = Math.atan2(Math.sin(b), Math.cos(b)), S = u => u * u * (3 - 2 * u);
+    if (ptr.size) { if (q.t) me.turn = null; } // 돌아서는 중에 화면을 끌면 바로 멈추고, 미리 끌고 있었으면 손을 뗄 때까지 기다린다
+    else if (!q.t && (Math.hypot(me.x - goal.x, me.z - goal.z) < 1.5 || Math.abs(a) < q.min)) me.turn = null;
+    else { if (!q.T) q.T = calm ? .01 : clamp(Math.abs(a) * .75, .5, 1.5); const u = S(q.t); q.t = Math.min(1, q.t + dt / q.T); const k = u < 1 ? (S(q.t) - u) / (1 - u) : 1; me.yaw += a * k; me.pitch += (-.04 - me.pitch) * k; if (q.t === 1) me.turn = null; }
+  }
   // 누르면 바로 걷고 떼면 바로 선다. 0.1초쯤만 이어 줘서 툭 끊기지 않는다
   const v = (key.shift ? 6.2 : 4.2) * (f < -.3 ? .8 : 1), sn = Math.sin(me.yaw), cs = Math.cos(me.yaw), k = 1 - Math.exp(-dt * (m > .05 ? 15 : 20)); me.vx += ((-sn * f + cs * r) * v - me.vx) * k; me.vz += ((-cs * f - sn * r) * v - me.vz) * k; const dx = me.vx * dt, dz = me.vz * dt, from = zone(me.x, me.z), ox = me.x, oz = me.z;
   let blocked = null;
@@ -65,7 +70,7 @@ const warn = (t, d) => { say(t, d, false, 4.2); if (Brumi.m) { Brumi.chain('Noti
 function task(step, title, tip) { $('top').classList.toggle('look', !(G.run && G.run.kind !== 'in')); $('t-step').textContent = step; $('t-title').textContent = title; $('t-tip').textContent = tip; }
 function action(label, fn) { show('act', !!label); if (label) { if ($('act-b').textContent !== label) $('act-b').textContent = label; $('act-b').onclick = fn; } G.actFn = label ? fn : null; }
 const fade = fn => { $('fade').classList.add('on'); setTimeout(() => { fn(); $('fade').classList.remove('on'); }, calm ? 0 : 290); };
-let goal = null; function setGoal(x, z, text, y = 0) { goal = x === null ? null : { x, z, text, y }; beacon.visible = !!goal; if (goal) beacon.position.set(x, y, z); }
+let goal = null, seen = ''; function setGoal(x, z, text, y = 0) { goal = x === null ? null : { x, z, text, y }; if (!goal) { me.turn = null; seen = ''; } else if (text !== seen) { seen = text; me.turn = G.mode === 'walk' ? { t: 0, min: .2 } : null; } beacon.visible = !!goal; if (goal) beacon.position.set(x, y, z); }
 
 /* 바닥 안내선: 내 앞에서 다음 목표까지 화살표 띠를 깐다. 신호를 기다려야 하면 멈출 자리까지만 빨갛게 깐다 */
 const Trail = {
@@ -389,7 +394,7 @@ function bind() {
   const st = $('stick'), mv = e => { const b = st.getBoundingClientRect(); let x = (e.clientX - b.left) / b.width * 2 - 1, y = (e.clientY - b.top) / b.height * 2 - 1; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } stick.x = x; stick.y = y; st.firstElementChild.style.transform = `translate(${x * 40}px,${y * 40}px)`; }, off = () => { stick.x = stick.y = 0; st.firstElementChild.style.transform = ''; };
   st.addEventListener('pointerdown', e => { st.setPointerCapture(e.pointerId); mv(e); }); st.addEventListener('pointermove', e => { if (st.hasPointerCapture(e.pointerId)) mv(e); }); st.addEventListener('pointerup', off); st.addEventListener('pointercancel', off);
   for (const [id, k] of [['p-g', 'go'], ['p-b', 'br']]) { const b = $(id), s = q => { pedal[k] = q; b.classList.toggle('on', !!q); }; b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); s(1); }); b.addEventListener('pointerup', () => s(0)); b.addEventListener('pointercancel', () => s(0)); b.addEventListener('contextmenu', e => e.preventDefault()); }
-  $('say-b').onclick = $('w-fol').onclick = () => { if (G.mode === 'walk' && goal) { const a = Math.atan2(me.x - goal.x, me.z - goal.z) - me.yaw; me.aim = Math.atan2(Math.sin(a), Math.cos(a)); } }; $('e-share').onclick = share; $('sh-pic').onclick = sendPic; $('sh-copy').onclick = copyLink; $('sh-x').onclick = () => { show('share', 0); show('sh-t', 0); };
+  $('say-b').onclick = $('w-fol').onclick = () => { if (G.mode === 'walk' && goal) me.turn = { t: 0, min: 0 }; }; $('e-share').onclick = share; $('sh-pic').onclick = sendPic; $('sh-copy').onclick = copyLink; $('sh-x').onclick = () => { show('share', 0); show('sh-t', 0); };
   $('p-l').onclick = () => laneMove(-1); $('p-r').onclick = () => laneMove(1);
   $('b-back').onclick = goBack; $('i-next').onclick = () => focus(PINS[(PINS.indexOf(near) + 1) % PINS.length]); $('b-home').onclick = $('e-home').onclick = home; $('b-n').onclick = () => { fly('n'); }; $('b-s').onclick = () => { fly('s'); }; $('b-cam').onclick = () => { if (G.run) { const r = G.run; r.view = ((r.view || 0) + 1) % 3; r.chase = r.view > 0; r.fwd = 1; look.yaw = look.pitch = 0; People.dirty = true; People.pack = Traffic.pack = 0; sayUp = false; } };
   for (const k of ['day', 'dusk', 'night']) $('tm-' + k).onclick = () => setTime(k); $('b-time').onclick = () => setTime({ day: 'dusk', dusk: 'night', night: 'day' }[G.time]); document.body.classList.toggle('tc', touch);
