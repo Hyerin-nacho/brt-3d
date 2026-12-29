@@ -35,9 +35,10 @@ const People = {
     for (const e of [{ drive: 1, seat: [.63, .78, -1.5] }, { chair: 1 }]) { add(e); const q = this.list[this.list.length - 1]; q.rider = 1; q.gone = true; q.x = q.z = 0; Bus.riders.push(q); }
     const D = this.data; if (!D) { this.list.length = 0; Bus.riders = []; return; }
     const raw = atob(D.json.data), bin = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i); D.json.data = null; const B = bin.buffer, C = D.json.chars, NB = D.json.bones, N0 = D.json.frames.reduce((a, b) => a + b), NF = N0 + 2, F = this.F = D.json.frames; this.SI = N0; this.DR = N0 + 1;
-    const src = new Int16Array(B, D.json.mo, C.length * N0 * NB * 12), one = NB * 12, fl = new Float32Array(C.length * NF * one); C.forEach((c, k) => { for (let i = 0; i < N0 * one; i++) fl[k * NF * one + i] = src[k * N0 * one + i] / (i % 4 === 3 ? 12000 : 32000); this.sit(fl.subarray(k * NF * one, (k + 1) * NF * one), N0, one, c.lod[0], B); });
+    const src = new Int16Array(B, D.json.mo, C.length * N0 * NB * 12), one = NB * 12; if (D.json.d) for (let c = 0; c < C.length; c++) for (let i = (c * N0 + 1) * one; i < (c + 1) * N0 * one; i++) src[i] += src[i - one]; // 휴대폰용은 앞 장면과의 차이만 담겨 있다
+    const fl = new Float32Array(C.length * NF * one); C.forEach((c, k) => { for (let i = 0; i < N0 * one; i++) fl[k * NF * one + i] = src[k * N0 * one + i] / (i % 4 === 3 ? 12000 : 32000); this.sit(fl.subarray(k * NF * one, (k + 1) * NF * one), N0, one, c.lod[0], B); });
     const bt = new T.DataTexture(fl, NB * 3, C.length * NF, T.RGBAFormat, T.FloatType); bt.minFilter = bt.magFilter = T.NearestFilter; bt.generateMipmaps = false; bt.needsUpdate = true;
-    const map = new T.Texture(D.img); map.encoding = T.sRGBEncoding; map.anisotropy = 4; map.needsUpdate = true;
+    const map = new T.Texture(D.img); if (D.img.close) map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = 4; map.needsUpdate = true;
     const SK = Pose.glsl + `attribute vec4 bi;attribute vec4 bw;uniform sampler2D tBone;
 mat4 bone(float b,float f){float y=(f+.5)/${(C.length * NF).toFixed(1)};vec4 r0=texture2D(tBone,vec2((b*3.+.5)/${NB * 3}.,y)),r1=texture2D(tBone,vec2((b*3.+1.5)/${NB * 3}.,y)),r2=texture2D(tBone,vec2((b*3.+2.5)/${NB * 3}.,y));return mat4(r0.x,r1.x,r2.x,0.,r0.y,r1.y,r2.y,0.,r0.z,r1.z,r2.z,0.,r0.w,r1.w,r2.w,1.);}
 mat4 rig(float f){mat4 m=bone(bi.x,f)*bw.x;if(bw.y>0.)m+=bone(bi.y,f)*bw.y;if(bw.z>0.)m+=bone(bi.z,f)*bw.z;return m;}

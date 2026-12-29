@@ -13,9 +13,9 @@
 <script>
 // 화면을 그리는 동안 자료를 미리 받는다. 터치만 되는 기기(휴대폰·태블릿)는 가벼운 그림(a/lo)을 받는다. 주소 뒤에 ?q=low, ?q=high 를 붙이면 고를 수 있다
 var PRE = (function () {
-  var q = location.search, low = /[?&]q=low/.test(q) || (!/[?&]q=high/.test(q) && matchMedia('(pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches), lo = low ? ['facade', 'paver', 'asphalt', 'plain', 'grass', 'leaf', 'people'] : [], got = {};
-  var P = { low: low, pics: ['facade', 'facade_e', 'facade_r', 'paver', 'asphalt', 'plain', 'grass', 'leaf', 'brumi', 'sky_day'].concat(low ? [] : ['facade_n', 'paver_n', 'asphalt_n'], ['people']), pic: function (k) { if (!got[k]) { got[k] = new Image(); got[k].src = (lo.indexOf(k) < 0 ? 'a/' : 'a/lo/') + k + '.webp'; } return got[k]; } };
-  P.pics.forEach(P.pic); ['solid.json', 'brumi.json', 'people.json'].forEach(function (k) { P[k] = fetch('a/' + k).then(function (r) { return r.json(); }); P[k].catch(function () { }); }); return P;
+  var q = location.search, low = /[?&]q=low/.test(q) || (!/[?&]q=high/.test(q) && matchMedia('(pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches), lo = low ? ['facade', 'paver', 'asphalt', 'plain', 'grass', 'leaf', 'people', 'signs'] : [], got = {};
+  var P = { low: low, pics: ['facade', 'facade_e', 'facade_r', 'paver', 'asphalt', 'plain', 'grass', 'leaf', 'brumi', 'sky_day'].concat(low ? ['signs'] : ['facade_n', 'paver_n', 'asphalt_n'], ['people']), raw: {}, url: function (k) { return (lo.indexOf(k) < 0 ? 'a/' : 'a/lo/') + k + (k === 'signs' ? '.avif' : '.webp'); }, pic: function (k) { if (!got[k]) { got[k] = new Image(); got[k].src = P.url(k); } return got[k]; } };
+  P.pics.forEach(function (k) { if (/facade|paver|plain|grass|signs|people|_n$/.test(k) && window.createImageBitmap) { P.raw[k] = fetch(P.url(k), { priority: k === 'people' ? 'low' : 'auto' }).then(function (r) { if (!r.ok) throw 0; return r.blob(); }); P.raw[k].catch(function () { }); } else P.pic(k); }); ['solid.json', 'brumi.json', 'people.json'].forEach(function (k) { P[k] = fetch((low && k[0] === 'p' ? 'a/lo/' : 'a/') + k, { priority: k[0] === 'p' ? 'low' : 'auto' }).then(function (r) { return r.json(); }); P[k].catch(function () { }); }); return P;
 })();
 </script>
 <style>

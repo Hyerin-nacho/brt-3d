@@ -10,6 +10,7 @@ const PHASES = [
   { mv: ['ewL'], g: 7, name: '교차도로 좌회전' },
 ];
 const YEL = 3, RED = 1, CYCLE = PHASES.reduce((s, p) => s + p.g + YEL + RED, 0);
+const HELD = new Set(['ewT', 'ewL', 'nsL', 'ewR']);
 const Signal = {
   t: 0, off: { N: 0, S: 41, M: 0 },
   phase(node) { let u = (((this.t + this.off[node]) % CYCLE) + CYCLE) % CYCLE; for (let i = 0; i < PHASES.length; i++) { const L = PHASES[i].g + YEL + RED; if (u < L) return { i, u, L }; u -= L; } return { i: 0, u: 0, L: 22 }; },
@@ -106,11 +107,13 @@ const Traffic = {
     for (let i = 0; i < 400; i++) { Signal.t += .3; this.step(.3); } // 자연스러운 상태에서 시작
   },
   step(dt) {
+    // 내 버스가 네거리 안에 있으면 옆길과 좌회전 차는 초록불이어도 다 빠져나갈 때까지 기다린다. 서로 앞을 막고 멈추지 않게 한다
+    const held = {}; for (const o of this.obstacles) if (o.back > 6) for (const n of ['N', 'S']) { const f = o.z - NODES[n], b = f - (o.dz || 0) * o.back; if (Math.abs(o.x) < 30 && Math.min(f, b) < 15 && Math.max(f, b) > -15) held[n] = 1; }
     for (const L of this.lanes) {
       const V = L.veh, len = L.path.len; if (!L.on) continue;
       const ob = !this.obstacles.length ? none : this.obstacles.map(o => { if (!L.bb) { L.bb = [1e9, 1e9, -1e9, -1e9]; for (let s = 0; s <= len; s += 2) { const q = L.path.at(s); L.bb = [Math.min(L.bb[0], q.x), Math.min(L.bb[1], q.z), Math.max(L.bb[2], q.x), Math.max(L.bb[3], q.z)]; } } const m = o.w + o.back; if (o.x < L.bb[0] - m || o.x > L.bb[2] + m || o.z < L.bb[1] - m || o.z > L.bb[3] + m) return null; // 차의 앞, 가운데, 뒤를 모두 보고 가장 먼저 닿는 곳에서 멈춘다
         let s = 1e9; for (let k = 0, n = o.back ? Math.ceil(o.back / 2.5) : 0; k <= n; k++) { const t = n ? o.back * k / n : 0, q = L.path.near(o.x - (o.dx || 0) * t, o.z - (o.dz || 0) * t); if (q.d < o.w && q.s < s) s = q.s; } return s < 1e9 ? { s, v: o.v || 0 } : null; }).filter(Boolean);
-      const st = L.stops.map(q => ({ s: q.s, sig: Signal.get(q.node, q.mv) }));
+      const st = L.stops.map(q => ({ s: q.s, sig: held[q.node] && HELD.has(q.mv) ? { c: 'r' } : Signal.get(q.node, q.mv) }));
       for (let i = 0; i < V.length; i++) {
         const v = V[i]; let vt = L.v0 * (v.bus ? 1 : .92 + .16 * ((v.i || 0) % 7) / 7); const lim = (gap, u = 0) => { vt = Math.min(vt, gap <= 0 ? 0 : Math.sqrt(u * u + 4.6 * gap)); };
         const a = V[i - 1]; if (a) lim(a.s - a.L - 2 - v.s, a.v);
@@ -152,6 +155,8 @@ const Traffic = {
   box(v) { return [v.x, v.z, v.dx, v.dz, v.L, v.bus ? 2.55 : 1.85]; },
   // 이 네모에 다른 차가 있는지. t를 주면 옆에서 오는 차가 t초 뒤에 지나갈 자리까지 본다
   at(b, t) { for (const L of this.lanes) if (L.on) for (const v of L.veh) if (Math.abs(v.x - b[0]) + Math.abs(v.z - b[1]) < 34 && this.hit(b, t && Math.abs(v.dx * b[2] + v.dz * b[3]) < .94 ? (e => [v.x + v.dx * e, v.z + v.dz * e, v.dx, v.dz, v.L + e, 1.85])(v.v * t) : this.box(v))) return v; return null; },
+  // 네거리에서 서로 막혀 꼼짝 못 할 때: 앞을 가로막고 선 차를 그 차로의 맨 뒤(보이지 않는 곳)로 돌려보낸다
+  clear(x, z, dx, dz) { for (const L of this.lanes) if (L.on && !L.bus) for (const v of [...L.veh]) { const X = v.x - v.dx * v.L / 2 - x, Z = v.z - v.dz * v.L / 2 - z, f = X * dx + Z * dz, l = Math.abs(X * dz - Z * dx); if (f < -2 || f > 14 || l > 6 || v.v > .1 || v.dx * dx + v.dz * dz > .94) continue; const V = L.veh; V.splice(V.indexOf(v), 1); const e = V[V.length - 1]; v.s = e ? Math.min(0, e.s - e.L - 12) : 0; v.v = 6; V.push(v); } },
   busy(x, z0, z1) { return this.lanes.some(L => L.on && L.veh.some(v => Math.abs(v.x - x) < 1.4 && v.z > z0 - 6 && v.z < z1 + 6)); },
 };
 

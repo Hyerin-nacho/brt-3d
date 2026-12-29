@@ -7,10 +7,14 @@ const LOW = PRE.low; // 판단은 index.html 맨 위에서 한다. 자료도 거
 
 /* ---------- 사진 불러오기 ---------- */
 const ART = {};
+// 재질로만 쓰는 그림은 뒤에서 미리 풀어 둔다. 그래야 그래픽 카드로 보낼 때 멈칫하지 않는다. 위아래를 뒤집어 푸는 기능이 없는 브라우저는 예전 방식으로 연다
+const flips = (async () => { try { const c = canvas(1, 2, g => { g.fillStyle = '#f00'; g.fillRect(0, 0, 1, 1); }), b = await createImageBitmap(c, { imageOrientation: 'flipY' }), d = canvas(1, 2, g => g.drawImage(b, 0, 0)).getContext('2d').getImageData(0, 0, 1, 2).data; return d[0] < 9 && d[4] > 240; } catch (e) { return false; } })();
 // 거리에 필요한 사진부터 기다린다. 사람과 브루미(crew)는 거리를 짓는 동안 마저 받는다
 const json = (k, n) => PRE[k].then(j => { ART[n] = j; }).catch(() => { });
 const loadArt = () => Promise.all(PRE.pics.filter(k => k !== 'people').map(loadPic)), crew = Promise.all([loadPic('people'), json('people.json', 'rig'), json('solid.json', 'solid'), json('brumi.json', 'pal')]);
-function loadPic(k) { return new Promise(r => { const i = PRE.pic(k), ok = () => { const done = () => { ART[k] = i; r(); }; i.decode ? i.decode().then(done, done) : done(); }; if (i.complete && i.naturalWidth) return ok(); i.onload = ok; i.onerror = () => { ART[k] = canvas(8, 8, g => { g.fillStyle = /_n$/.test(k) ? '#8080ff' : /_r$/.test(k) ? '#00dd00' : /_e$/.test(k) ? '#000' : '#a8a59c'; g.fillRect(0, 0, 8, 8); }); r(); }; if (i.complete) i.onerror(); }); }
+async function loadPic(k) {
+  if (PRE.raw[k]) { try { if (await flips) { ART[k] = await createImageBitmap(await PRE.raw[k], { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); return; } } catch (e) { } }
+  return new Promise(r => { const i = PRE.pic(k), ok = () => { const done = () => { ART[k] = i; r(); }; i.decode ? i.decode().then(done, done) : done(); }; if (i.complete && i.naturalWidth) return ok(); i.onload = ok; i.onerror = () => { ART[k] = canvas(8, 8, g => { g.fillStyle = /_n$/.test(k) ? '#8080ff' : /_r$/.test(k) ? '#00dd00' : /_e$/.test(k) ? '#000' : '#a8a59c'; g.fillRect(0, 0, 8, 8); }); r(); }; if (i.complete) i.onerror(); }); }
 // 아스팔트 사진의 얼룩이 갈라진 자국처럼 보이지 않게, 자리를 옮긴 사진 석 장을 고르게 섞는다
 const clean = im => canvas(im.width, im.height, (g, w, h) => { [[0, 0], [.37, .43], [.71, .19]].forEach(([u, v], i) => { g.globalAlpha = 1 / (i + 1); const x = Math.round(u * w), y = Math.round(v * h); for (const a of i ? [0, w] : [0]) for (const b of i ? [0, h] : [0]) g.drawImage(im, a - x, b - y); }); g.globalAlpha = 1; });
 const half = (im, k) => k === 1 ? im : canvas(im.width * k, im.height * k, (g, w, h) => g.drawImage(im, 0, 0, w, h));
@@ -22,13 +26,14 @@ const Noise = (() => {
   let amp = .5, sum = 0;
   for (let f = 4; f <= 256; f *= 2) {
     const g = new Float32Array(f * f).map(r), st = N / f;
-    for (let y = 0; y < N; y++) { const gy = y / st, y0 = Math.floor(gy), ty = sm(gy - y0), r0 = y0 * f, r1 = ((y0 + 1) % f) * f; for (let x = 0; x < N; x++) { const gx = x / st, x0 = Math.floor(gx), tx = sm(gx - x0), x1 = (x0 + 1) % f; d[y * N + x] += amp * ((g[r0 + x0] * (1 - tx) + g[r0 + x1] * tx) * (1 - ty) + (g[r1 + x0] * (1 - tx) + g[r1 + x1] * tx) * ty); } }
+    const X0 = new Uint16Array(N), X1 = new Uint16Array(N), TX = new Float64Array(N); for (let x = 0; x < N; x++) { X0[x] = Math.floor(x / st); X1[x] = (X0[x] + 1) % f; TX[x] = sm(x / st - X0[x]); }
+    for (let y = 0, i = 0; y < N; y++) { const y0 = Math.floor(y / st), ty = sm(y / st - y0), r0 = y0 * f, r1 = (y0 + 1) % f * f; for (let x = 0; x < N; x++, i++) { const a = X0[x], b = X1[x], t = TX[x], u = g[r0 + a], v = g[r1 + a], p = u + (g[r0 + b] - u) * t; d[i] += amp * (p + (v + (g[r1 + b] - v) * t - p) * ty); } }
     sum += amp; amp *= .55;
   }
   for (let i = 0; i < d.length; i++) d[i] /= sum;
   return { N, d, at(u, v) { u = (u - Math.floor(u)) * N; v = (v - Math.floor(v)) * N; const x = u | 0, y = v | 0, a = u - x, b = v - y, x1 = (x + 1) & 511, y1 = (y + 1) & 511; return (d[y * N + x] * (1 - a) + d[y * N + x1] * a) * (1 - b) + (d[y1 * N + x] * (1 - a) + d[y1 * N + x1] * a) * b; } };
 })();
-const linTex = (c, repeat) => { const t = new T.CanvasTexture(c); t.anisotropy = LOW ? 4 : 8; if (repeat) t.wrapS = t.wrapT = T.RepeatWrapping; return t; };
+const linTex = (c, repeat) => { const t = new T.CanvasTexture(c); if (c.close) t.flipY = false; t.anisotropy = LOW ? 4 : 8; if (repeat) t.wrapS = t.wrapT = T.RepeatWrapping; return t; };
 const noiseTex = linTex(canvas(256, 256, g => { const im = g.createImageData(256, 256); for (let i = 0; i < 65536; i++) { const v = clamp01((Noise.d[(i >> 8) * 2 * 512 + (i & 255) * 2] - .5) * 1.9 + .5) * 255; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; } g.putImageData(im, 0, 0); }), 1);
 function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 // 넓은 면에 얼룩을 섞어 반복 무늬가 보이지 않게 한다
@@ -52,14 +57,25 @@ function facadeAtlas() {
 }
 
 /* ---------- 간판: 크기별로 한 장에 모은다 ---------- */
+const SIGNS = 'd8lpmh', shopFont = () => document.fonts && document.fonts.load ? document.fonts.load('40px "BRT Shop"', '버스').catch(() => { }) : 0;
 class SignSheet {
   constructor(W, H) { this.W = W; this.H = H; this.items = []; this.kinds = new Map(); }
   add(d, m, w, h, glow) { const k = JSON.stringify(d) + (w / h).toFixed(1); if (!this.kinds.has(k)) this.kinds.set(k, { d, w, h }); else { const q = this.kinds.get(k); if (w > q.w) { q.w = w; q.h = h; } } this.items.push({ k, m, w, h, glow }); }
-  build() {
-    const L = [...this.kinds.values()], c = canvas(this.W, this.H, () => { }), g = c.getContext('2d'); let sc = 1, fit = false;
+  // 간판 자리 정하기. key 는 간판 목록과 자리를 줄인 값이라, 거리를 바꾸면 달라진다
+  plan() {
+    const L = this.L = [...this.kinds.values()]; let sc = 1, fit = false;
     const px = q => { const p = (STOPART[q.d.k] ? q.d.k === 'pylon' ? 1.3 : 2.4 : Math.min(1, 560 / (Math.max(q.w, q.h) * 100))) * 100 * sc; return [Math.max(24, Math.ceil(q.w * p)), Math.max(20, Math.ceil(q.h * p))]; };
     while (!fit) { L.sort((a, b) => px(b)[1] - px(a)[1]); let x = 2, y = 2, rowH = 0; fit = true; for (const q of L) { const [w, h] = px(q); if (x + w + 4 > this.W) { x = 2; y += rowH + 4; rowH = 0; } q.r = [x, y, w, h]; x += w + 4; rowH = Math.max(rowH, h); if (y + h + 2 > this.H) { fit = false; sc *= .93; break; } } }
-    for (const q of L) { g.save(); g.translate(q.r[0], q.r[1]); g.beginPath(); g.rect(-1, -1, q.r[2] + 2, q.r[3] + 2); g.clip(); drawSign(g, q.d, q.r[2], q.r[3]); g.restore(); }
+    let k = 7; for (const x of JSON.stringify(L.map(q => [q.d, q.r]))) k = (k * 31 + x.charCodeAt(0)) | 0; return (k >>> 0).toString(36);
+  }
+  /* 휴대폰에서는 미리 그려 둔 그림(a/lo/signs.avif)을 쓴다. 거리를 바꿔 key 가 SIGNS 와 달라지면 저절로 새로 그린다.
+     그림을 다시 만들려면 간판을 새로 그린 화면에서 signSheet.toBlob 으로 저장해 avif 로 바꾸고, 콘솔에 나온 key 를 SIGNS 에 적는다 */
+  async build(pic) {
+    const key = this.plan(); if (pic && pic.width === this.W && key === SIGNS) return this.fill(pic); if (pic) { console.info('간판 그림을 새로 그려요. key', key); await shopFont(); }
+    const c = window.signSheet = canvas(this.W, this.H, () => { }), g = c.getContext('2d'); for (const q of this.L) { g.save(); g.translate(q.r[0], q.r[1]); g.beginPath(); g.rect(-1, -1, q.r[2] + 2, q.r[3] + 2); g.clip(); drawSign(g, q.d, q.r[2], q.r[3]); g.restore(); }
+    return this.fill(c);
+  }
+  fill(c) {
     const a = new Batch(), b = new Batch(), v = new T.Vector3();
     for (const it of this.items) { const [x, y, w, h] = this.kinds.get(it.k).r, u0 = (x + .5) / this.W, u1 = (x + w - .5) / this.W, v1 = 1 - (y + .5) / this.H, v0 = 1 - (y + h - .5) / this.H, P = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(p => { v.set(p[0] * it.w / 2, p[1] * it.h / 2, 0).applyMatrix4(it.m); return [v.x, v.y, v.z]; }); v.set(0, 0, 1).transformDirection(it.m); (it.glow ? b : a).quad(...P, [v.x, v.y, v.z], '#ffffff', [u0, v0], [u1, v0], [u1, v1], [u0, v1]); }
     return { map: tex(c), a, b };

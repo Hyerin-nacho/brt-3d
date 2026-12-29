@@ -1,5 +1,5 @@
 /* 브루미: 걸을 때는 다음 갈 곳에 먼저 가서 기다리고, 버스와 승용차에는 같이 타서 미션을 돕는 길동무.
-   팀이 만든 brt.glb 에서 여기서 쓰는 동작 14개를 뽑아 가볍게 담은 a/brumi.json 을 읽는다. */
+   팀이 만든 app/character/motions 의 브루미 동작 6개(brt_*.glb)를 가볍게 줄여 담은 a/brumi.json 을 읽는다. */
 'use strict';
 const Brumi = {
   m: null, x: 0, y: 0, z: 0, ry: 0, sc: 1, v: 0, on: false, line: '', cue: '', once: 0, ready: 0,
@@ -8,6 +8,8 @@ const Brumi = {
     if (!D) return; const raw = atob(D.data), B = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) B[i] = raw.charCodeAt(i); D.data = null;
     const TA = { Int16Array, Int8Array, Uint8Array, Uint16Array, Float32Array }, get = k => { const [t, o, n] = D.dir[k]; return new TA[t](B.buffer, o, n); }, float = (a, s) => Float32Array.from(a, v => v / 32767 * s);
     const g = new T.BufferGeometry(), p = float(get('p'), D.ps), n = p.length / 3, c = get('c'), cl = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) cl[i * 3 + k] = Math.pow(c[i * 4 + k] / 255, 2.2);
+    // 느낌표와 물음표는 거리 배경에서도 눈에 띄게 아래쪽을 붙잡고 키운다
+    { const ix = get('ix'); for (const [a, b] of [[D.parts[0], D.parts[1]], [D.parts[1], D.parts[2]]]) { const V = [...new Set(ix.subarray(a, b))], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const v of V) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[v * 3 + k]); hi[k] = Math.max(hi[k], p[v * 3 + k]); } const o = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, hi[2]]; for (const v of V) for (let k = 0; k < 3; k++) p[v * 3 + k] = o[k] + (p[v * 3 + k] - o[k]) * (k || a === D.parts[0] ? 1.6 : 2.3); } }
     g.setAttribute('position', new T.BufferAttribute(p, 3)); g.setAttribute('normal', new T.BufferAttribute(get('n'), 3, true)); g.setAttribute('color', new T.BufferAttribute(cl, 3)); g.setAttribute('skinIndex', new T.BufferAttribute(get('si'), 4)); g.setAttribute('skinWeight', new T.BufferAttribute(get('sw'), 4, true)); g.setIndex(new T.BufferAttribute(get('ix'), 1));
     // 표정: 움직이는 점만 담겨 있어서 펼쳐 쓴다
     g.morphTargetsRelative = true; g.morphAttributes.position = D.morph.map((_, i) => { const a = new Float32Array(n * 3), I = get('mi' + i), d = get('m' + i); I.forEach((v, q) => { for (let k = 0; k < 3; k++) a[v * 3 + k] = d[q * 3 + k] / 32767 * D.ms; }); return new T.BufferAttribute(a, 3); });
@@ -15,17 +17,19 @@ const Brumi = {
     mat.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(.16,roughnessFactor,step(.012,vColor.g));').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{float rim=pow(1.-abs(dot(normalize(vNormal),normalize(vViewPosition))),3.);totalEmissiveRadiance+=diffuseColor.rgb*(.05+.22*rim);}'); };
     const m = this.m = new T.SkinnedMesh(g, mat), bones = D.names.map(() => new T.Bone()); D.parent.forEach((q, i) => { (q < 0 ? m : bones[q]).add(bones[i]); });
     const ib = get('ib'), inv = bones.map((_, i) => new T.Matrix4().fromArray(ib, i * 16)); m.bind(new T.Skeleton(bones, inv), new T.Matrix4()); m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; m.visible = false; m.updateMorphTargets(); scene.add(m);
-    this.bones = bones; this.rest = D.rest.map(r => new T.Quaternion(r[3], r[4], r[5], r[6])); this.gain = D.names.map(n => /thigh/.test(n) ? 2.1 : /upperarm/.test(n) ? 2.6 : /ear|foot/.test(n) ? 1.8 : 0); this.parts = D.parts; this.N = bones.length * 10; this.K = D.morph.length; this.clips = {}; D.clips.forEach((c, i) => { this.clips[c.n] = { ...c, t: get('t' + i), w: get('w' + i) }; }); this.ts = D.ts / 32767;
+    this.bones = bones; this.rest = D.rest.map(r => new T.Quaternion(r[3], r[4], r[5], r[6])); this.gain = D.names.map(n => /thigh/.test(n) ? 2.1 : /upperarm/.test(n) ? 2.6 : /ear|foot/.test(n) ? 1.8 : 0); this.B = Object.fromEntries(D.names.map((n, i) => [n, i])); const b = this.B, R = ['upperarm.R', 'cuff.R', 'hand.R'].map(n => b[n]), L = ['upperarm.L', 'cuff.L', 'hand.L'].map(n => b[n]); this.hands = [L, R]; this.ARMS = [['Wave', R, 1.33], ['Jump', [...L, ...R], 1.1], ['Wave', R, 2.66], ['IdleThink', [...L, ...R], 2.2]]; this.up = ['BRT_Rig', 'root', 'hips', 'spine'].map(n => bones[b[n]]);
+    this.parts = D.parts; this.N = bones.length * 10; this.K = D.morph.length; this.clips = {}; D.clips.forEach((c, i) => { this.clips[c.n] = { ...c, t: get('t' + i), w: get('w' + i) }; }); this.ts = D.ts / 32767;
     this.now = new Float32Array(this.N + this.K); this.from = new Float32Array(this.N + this.K); this.mix = 1; this.t = 0; this.cur = 'Idle';
   },
-  show: { StopSign: 1, Notice: 2, Surprised: 2, IdleThink: 3, MapRead: 4, ToBus: 9, BusDrive: 9, ToCharacter: 9 }, seq: [], bus: 0, idle: 0, n: 0, had: 0,
+  mark() { return this.show[this.cur] === 2 && (this.cur !== 'IdleThink' || this.t % this.clips.IdleThink.len < 2.85); }, // 머리 위에 느낌표나 물음표가 떠 있나
+  show: { IdleThink: 2, Notice: 2, MapRead: 3 }, seq: [], idle: 0, n: 0, had: 0,
   chain(...l) { this.once = 0; this.play(l[0], 1); this.seq = l.slice(1); },
   // 누르거나 심심할 때 하는 몸짓
-  trick(all) { const l = [['WinkWave'], ['MapRead'], ['IdleThink'], ...(all ? [['ToBus', 'BusDrive', 'BusDrive', 'ToCharacter'], ['Jump', 'Wave'], ['Surprised', 'WinkWave']] : [['Wave']])]; this.chain(...l[this.n++ % l.length]); },
+  trick(all) { const l = [['Wave'], ['MapRead'], ['IdleThink'], ...(all ? [['Jump', 'Wave'], ['Notice', 'Jump'], ['Wave', 'Wave']] : [])]; this.face([2, 1, 4][this.n % 3], 1.6); this.chain(...l[this.n++ % l.length]); },
   play(n, once) { this.seq = []; if (this.cur === n && !once || !this.clips[n]) return; this.had = this.show[this.cur] || 0; this.from.set(this.now); this.mix = 0; this.cur = n; this.t = 0; this.once = once ? this.clips[n].len : 0; },
   // 뼈 자리를 두 장 사이에서 이어 붙이고, 동작이 바뀔 때는 부드럽게 섞는다
   pose(dt, rate) {
-    const c = this.clips[this.cur], N = this.N, K = this.K, o = this.now, F = this.from; this.t += dt * rate; if (this.once && (this.once -= dt) <= 0) { const s = this.seq; if (s.length) this.chain(...s); else { this.once = 0; this.play(this.bus ? 'BusDrive' : 'Idle'); } return this.pose(0, 1); }
+    const c = this.clips[this.cur], N = this.N, K = this.K, o = this.now, F = this.from; this.t += dt * rate; if (this.once && (this.once -= dt) <= 0) { const s = this.seq; if (s.length) this.chain(...s); else { this.once = 0; this.play('Idle'); } return this.pose(0, 1); }
     const f = ((this.t / c.len % 1) + 1) % 1 * (c.F - 1), a = Math.floor(f), k = f - a, A = a * N, B = Math.min(c.F - 1, a + 1) * N, s = this.ts; this.mix = Math.min(1, this.mix + dt * 5); const q = this.mix * this.mix * (3 - 2 * this.mix);
     for (let i = 0; i < N; i++) o[i] = (c.t[A + i] * (1 - k) + c.t[B + i] * k) * s; for (let i = 0; i < K; i++) o[N + i] = (c.w[a * K + i] * (1 - k) + c.w[B / N * K + i] * k) / 255;
     if (q < 1) { for (let b = 0; b < N; b += 10) { const d = o[b + 3] * F[b + 3] + o[b + 4] * F[b + 4] + o[b + 5] * F[b + 5] + o[b + 6] * F[b + 6]; if (d < 0) for (let i = 3; i < 7; i++) F[b + i] = -F[b + i]; } for (let i = 0; i < N + K; i++) o[i] = F[i] + (o[i] - F[i]) * q; }
@@ -37,33 +41,35 @@ const Brumi = {
   // 걸으면서도 팔로 인사하고 만세를 한다: 다른 동작에서 팔만 빌려 온다
   arm: null, armW: 0, armT: 0, armN: 0,
   wave(dt) {
-    const w = this.cur === 'Walk'; if (w && !this.arm && (this.armT += dt) > 2.6) { this.armT = 0; const [n, b, s] = [['Wave', [16, 25], 1.9], ['Jump', [15, 16, 24, 25], 1.1], ['WinkWave', [16, 25], 1.6], ['IdleThink', [15, 16, 24, 25], 2.2]][this.armN++ % 4]; this.arm = { c: this.clips[n], b, s, t: 0 }; this.face(n === 'IdleThink' ? 5 : n === 'Jump' ? 1 : 2, s); }
+    const w = this.cur === 'Walk'; if (w && !this.arm && (this.armT += dt) > 2.6) { this.armT = 0; const [n, b, s] = this.ARMS[this.armN++ % 4]; this.arm = { c: this.clips[n], b, s, t: 0 }; this.face(n === 'IdleThink' ? 5 : n === 'Jump' ? 1 : 2, s); }
     const A = this.arm; if (!A) return; A.t += dt; const on = w && A.t < A.s; this.armW += ((on ? 1 : 0) - this.armW) * Math.min(1, dt * 9); if (!on && this.armW < .02) { this.arm = null; this.armW = 0; return; }
     const c = A.c, N = this.N, f = (A.t / c.len % 1) * (c.F - 1), a = Math.floor(f), k = f - a, P = a * N, Q = Math.min(c.F - 1, a + 1) * N, o = this.now, s = this.ts, W = this.armW;
     for (const b of A.b) { const i = b * 10; let d = 0; for (let j = 3; j < 7; j++) d += o[i + j] * c.t[P + i + j]; d = d < 0 ? -1 : 1; for (let j = 0; j < 7; j++) { const v = (c.t[P + i + j] * (1 - k) + c.t[Q + i + j] * k) * s * (j > 2 ? d : 1); o[i + j] += (v - o[i + j]) * W; } }
   },
   /* 표정: 몸짓에 표정이 없을 때 계속 바꿔 주고, 말할 때는 입을 움직이고, 가끔 눈을 깜빡인다
-     0 활짝 웃는 입, 1 오, 4 삐죽, 5 웃는 눈, 6 윙크, 11 위 보기 */
-  FACES: [{ 0: 1 }, { 0: 1, 5: 1 }, { 0: 1, 6: 1 }, { 1: 1 }, { 0: .7, 11: 1 }, { 4: 1, 11: 1 }], out: new Float32Array(13), fw: new Float32Array(13), fi: 0, ft: 0, fn: 0, talk: 0, tk: 0, blink: 0, bt: 0,
+     0 활짝 웃는 입, 1 오, 2 일자 입, 3 웃는 눈, 4 위 보기 */
+  FACES: [{ 0: 1 }, { 0: 1, 3: 1 }, { 3: 1 }, { 1: 1 }, { 0: .7, 4: 1 }, { 2: 1, 4: 1 }, { 2: 1 }], out: new Float32Array(5), fw: new Float32Array(5), fi: 0, ft: 0, fn: 0, talk: 0, tk: 0, blink: 0, bt: 0,
   face(i, s) { this.fi = i; this.ft = s; },
   mood(dt) {
     const o = this.now, N = this.N, K = this.K, F = this.fw; if ((this.ft -= dt) < 0) this.face([1, 0, 2, 3, 1, 4, 0, 5][this.fn++ % 8], [1.8, 1.4, 1.1, 1.2][this.fn % 4]);
-    if ((this.bt += dt) > 2.7) this.bt = 0; const f = this.FACES[this.fi], bl = this.bt < .13 && !f[5] && !f[6] ? 1 : 0, sp = this.talk > 0; this.talk -= dt; this.tk += ((sp ? 1 : 0) - this.tk) * Math.min(1, dt * 14); let own = 0; for (let i = 0; i < 12; i++) own = Math.max(own, o[N + i]);
-    const m = .5 + .5 * Math.sin(this.talk * 17), tk = this.tk; for (let i = 0; i < K; i++) { F[i] += ((f[i] || 0) - F[i]) * Math.min(1, dt * 11); let v = o[N + i] + F[i] * (1 - own); if (i < 5) v = v * (1 - tk) + (i === 1 ? (m > .55 ? 1 : 0) : i === 0 ? .7 : 0) * tk; if (i === 5) v = Math.max(v, bl); this.out[i] = v; }
-    const O = this.out, one = O[1] > .5 ? 1 : O[4] > .5 ? 4 : 0; O[1] = O[4] = 0; if (one) { O[0] = O[2] = O[3] = 0; O[one] = 1; } // '오'와 삐죽 입은 중간 모양이 꼬여 보여서 한 번에 바꾼다
+    if ((this.bt += dt) > 2.7) this.bt = 0; const f = this.FACES[this.fi], bl = this.bt < .13 && !f[3] ? 1 : 0, sp = this.talk > 0; this.talk -= dt; this.tk += ((sp ? 1 : 0) - this.tk) * Math.min(1, dt * 14); let own = 0; for (let i = 0; i < K; i++) own = Math.max(own, o[N + i]);
+    const m = .5 + .5 * Math.sin(this.talk * 17), tk = this.tk; for (let i = 0; i < K; i++) { F[i] += ((f[i] || 0) - F[i]) * Math.min(1, dt * 11); let v = o[N + i] + F[i] * (1 - own); if (i < 3) v = v * (1 - tk) + (i === 1 ? (m > .55 ? 1 : 0) : i === 0 ? .7 : 0) * tk; if (i === 3) v = Math.max(v, bl); this.out[i] = v; }
+    const O = this.out; if (O[1] > .5) { O[0] = O[2] = 0; O[1] = 1; } else O[1] = 0; // '오' 입은 중간 모양이 꼬여 보여서 한 번에 바꾼다
   },
   // 고개를 돌려 나를 바라본다
   eye: new T.Vector3(), hy: 0, hp: 0, gq: new T.Quaternion(), gr: new T.Quaternion(), ge: new T.Euler(0, 0, 0, 'YXZ'),
   gaze(dt) {
-    const dx = this.eye.x - this.x, dz = this.eye.z - this.z, w = this.bus ? 0 : { MapRead: .35, IdleThink: .6, ToBus: 0, BusDrive: 0, ToCharacter: 0 }[this.cur], g = w === undefined ? 1 : w, a = Math.atan2(dx, dz) - this.ry, k = Math.min(1, dt * 8);
+    const dx = this.eye.x - this.x, dz = this.eye.z - this.z, w = { MapRead: .35, IdleThink: .6 }[this.cur], g = w === undefined ? 1 : w, a = Math.atan2(dx, dz) - this.ry, k = Math.min(1, dt * 8);
     this.hy += (clamp(Math.atan2(Math.sin(a), Math.cos(a)), -1, 1) * g - this.hy) * k; this.hp += (clamp(Math.atan2(this.eye.y - this.y - .85 * this.sc, Math.hypot(dx, dz)), -.35, .5) * g - this.hp) * k;
-    const B = this.bones, P = this.gq.copy(B[0].quaternion).multiply(B[1].quaternion).multiply(B[2].quaternion).multiply(B[7].quaternion), q = this.gr.setFromEuler(this.ge.set(-this.hp, this.hy, 0)).multiply(P), h = B[14].quaternion; q.multiply(h); h.copy(P.conjugate()).multiply(q);
+    const P = this.gq.identity(); for (const b of this.up) P.multiply(b.quaternion); const q = this.gr.setFromEuler(this.ge.set(-this.hp, this.hy, 0)).multiply(P), h = this.bones[this.B.head].quaternion; q.multiply(h); h.copy(P.conjugate()).multiply(q);
   },
   // 걷는 동작은 머리에 가려 잘 안 보여서 팔다리를 크게 흔들고, 몸은 통통 튀며 좌우로 기운다
-  gait: 0, hop: 0, sway: 0, lean: 0, q: new T.Quaternion(),
+  gait: 0, hop: 0, sway: 0, lean: 0, q: new T.Quaternion(), old: [],
   body(dt) {
     const on = this.cur === 'Walk' ? 1 : 0; this.gait += (on - this.gait) * (dt ? Math.min(1, dt * 8) : 1); const g = this.gait, p = this.t / this.clips.Walk.len * TAU; if (g < .01) { this.hop = this.sway = this.lean = 0; return; }
-    if (on) this.gain.forEach((k, i) => { if (!k) return; const b = this.bones[i].quaternion, r = this.rest[i], q = this.q.copy(r).conjugate().multiply(b); if (q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w); const m = 1 + (k - 1) * g * (this.arm && this.arm.b.includes(i) ? 1 - this.armW : 1); q.set(q.x * m, q.y * m, q.z * m, q.w).normalize(); b.copy(r).multiply(q); });
+    if (on) this.gain.forEach((k, i) => { if (!k) return; const b = this.bones[i].quaternion, r = this.rest[i], q = this.q.copy(r).conjugate().multiply(b); if (q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w); const m = 1 + (k - 1) * g * (this.arm && this.arm.b.includes(i) ? 1 - this.armW : 1); q.set(q.x * m, q.y * m, q.z * m, q.w).normalize(); this.old[i] = (this.old[i] || new T.Quaternion()).copy(b); b.copy(r).multiply(q); });
+    // 손과 소매는 팔뼈에 붙어 있지 않아서, 팔을 더 흔든 만큼 어깨를 축으로 같이 돌린다
+    if (on) for (const [a, ...l] of this.hands) { const A = this.bones[a], q = this.q.copy(A.quaternion).multiply(this.old[a].conjugate()); for (const i of l) { const h = this.bones[i]; h.position.sub(A.position).applyQuaternion(q).add(A.position); h.quaternion.premultiply(q); } }
     this.hop = calm ? 0 : g * .05 * (1 - Math.cos(p * 2)) / 2; this.sway = calm ? 0 : g * .06 * Math.cos(p); this.lean = g * .06 * this.dir;
   },
   // 말풍선. cue 가 바뀔 때만 몸짓을 한다
@@ -112,16 +118,15 @@ const Brumi = {
   },
   // 차 안 자리: g 안의 좌표를 그대로 따라간다
   seat(g, x, y, z, e, sc, dt) { this.eye.copy(local(g, ...e)); this.dir = 1; if (this.g !== g || this.sc !== sc || Math.abs(z - this.l[2]) > 3) { this.g = g; this.l = [x, y, z, Math.atan2(e[0] - x, e[2] - z)]; } const l = this.l, dx = x - l[0], dz = z - l[2], d = Math.hypot(dx, dz), st = Math.min(d, 1.5 * dt); this.v = d > .04 ? 1.5 : 0; if (d > .001) { l[0] += dx / d * st; l[2] += dz / d * st; } let a = Math.atan2(e[0] - l[0], e[2] - l[2]) - l[3]; l[3] += Math.atan2(Math.sin(a), Math.cos(a)) * Math.min(1, dt * 6); l[1] = y; const p = local(g, l[0], l[1], l[2]); this.put(p.x, p.y, p.z, g.rotation.y + l[3], sc); },
-  // 지금 할 몸짓 고르기: 달리면 버스로 변신하고, 걸으면 걷고, 가만히 있으면 가끔 몸짓을 한다
+  // 지금 할 몸짓 고르기: 걸으면 걷고, 가만히 있으면 가끔 몸짓을 한다
   act(dt) {
-    const fast = G.mode === 'walk' && this.v > 4.9; if (fast && !this.bus) { this.bus = 1; this.chain('ToBus', 'BusDrive'); } if (this.bus) { this.bus = fast ? 1 : this.bus + dt; if (this.bus > 1.5) { this.bus = 0; this.play('ToCharacter', 1); } else if (!this.once) this.play('BusDrive'); this.idle = 0; return; }
-    if (this.cur === 'ToCharacter' && this.once) return; const move = this.v > (this.cur === 'Walk' ? .5 : .9); if (move) { this.idle = 0; if (this.cur !== 'Walk') { this.once = 0; this.play('Walk'); } return; }
+    const move = this.v > (this.cur === 'Walk' ? .5 : .9); if (move) { this.idle = 0; if (this.cur !== 'Walk') { this.once = 0; this.play('Walk'); } return; }
     if (this.once || this.cur === 'StopSign') { this.idle = 0; return; } this.play('Idle'); if ((this.idle += dt) > 3.6) { this.idle = 0; if (!calm) this.trick(); }
   },
   step(dt) {
     if (!this.m) return; const r = G.run, w = G.mode; this.on = w === 'walk' || w === 'ride' && !r.chase || w === 'drive' && (!r.chase || !!r.open); if (w === 'walk') { this.g = null; this.eye.set(me.x, me.y + 1.62, me.z); if (!G.pause) this.walk(dt); } else if (w === 'ride') { const back = Math.cos(look.yaw) < 0; this.seat(r.bus.g, back ? -.14 : -.5, back ? .345 : 1, back ? -6.92 : -.42, EYE.ride, back ? .68 : .5, dt); }
     else if (w === 'drive') { const wide = Math.tan(cam.fov * Math.PI / 360) * cam.aspect; r.kind === 'car' ? this.seat(myCar, .36 - Math.min(.62, .83 * wide - .14), .925, -1.33, EYE.car, wide < .7 ? .22 : .26, dt) : r.open ? this.seat(myBus, -3.3, .3, -4.5, EYE.open, .84, dt) : this.seat(myBus, .63 - Math.min(1, 1.44 * wide - .21), 1, -.42, EYE.bus, wide < .7 ? .32 : .42, dt); } this.m.visible = this.on; if (!this.on) return;
-    this.act(dt); this.pose(dt, this.cur === 'Walk' ? clamp(this.v / 2.1, .85, 1.9) * this.dir : this.cur === 'BusDrive' ? 1.6 : 1); this.gaze(dt);
+    this.act(dt); this.pose(dt, this.cur === 'Walk' ? clamp(this.v / 2.1, .85, 2.4) * this.dir : 1); this.gaze(dt);
     this.m.position.set(this.x, this.y + this.hop * this.sc, this.z); this.m.rotation.set(this.lean, this.ry, this.sway, 'YXZ'); this.m.scale.setScalar(this.sc);
   },
 };
@@ -130,16 +135,16 @@ const Brumi = {
 const sec = s => Math.max(1, Math.ceil(s.left)) + '초';
 const TALK = {
   ride: [
-    r => G.t - G.t0 < 3.2 ? ['안녕하세요, 브루미예요! 버스 타는 법을 알려 드릴게요.', 'WinkWave'] : ['노란 빛기둥이 있는 횡단보도로 오세요. 먼저 가서 기다릴게요.', 'MapRead'],
+    r => G.t - G.t0 < 3.2 ? ['안녕하세요, 브루미예요! 버스 타는 법을 알려 드릴게요.', 'Wave'] : ['노란 빛기둥이 있는 횡단보도로 오세요. 먼저 가서 기다릴게요.', 'MapRead'],
     () => cross('N'),
     () => ['경사로로 올라가요. 계단이 없어서 휠체어도 편하게 가요.'],
     r => r.b1.dwell > 0 && r.b1.door > .85 ? ['문이 열렸어요! 문 쪽으로 가면 같이 타요.', 'Jump'] : ['버스가 곧 와요. 승강장 안쪽에서 기다려요.', 'IdleThink'],
-    r => { const b = r.bus; if (!r.go) return ['휠체어 손님이 경사판으로 타고 있어요. 조금만 기다려요.']; if (b.at && b.at.st.id === 'us') return b.door > .85 ? ['다 왔어요! 버튼을 눌러 저랑 같이 내려요.', 'Jump'] : ['이제 내릴 곳이에요. 문이 열릴 때까지 기다려요.', 'Notice']; const n = b.z < -326 ? 'N' : b.z < 274 ? 'S' : null, s = n && Signal.get(n, 'brtT'); if (n && NODES[n] - 25 - b.z < 110) return s.c === 'g' ? ['버스 모양 신호가 초록불이에요. 출발!', '', 'g'] : [`버스 모양 신호가 바뀌면 가요. ${sec(s)} 남았어요.`, '', 'r']; return ['전용차로라 일반차와 섞이지 않고 달려요!', 'WinkWave']; },
+    r => { const b = r.bus; if (!r.go) return ['휠체어 손님이 경사판으로 타고 있어요. 조금만 기다려요.']; if (b.at && b.at.st.id === 'us') return b.door > .85 ? ['다 왔어요! 버튼을 눌러 저랑 같이 내려요.', 'Jump'] : ['이제 내릴 곳이에요. 문이 열릴 때까지 기다려요.', 'Notice']; const n = b.z < -326 ? 'N' : b.z < 274 ? 'S' : null, s = n && Signal.get(n, 'brtT'); if (n && NODES[n] - 25 - b.z < 110) return s.c === 'g' ? ['버스 모양 신호가 초록불이에요. 출발!', '', 'g'] : [`버스 모양 신호가 바뀌면 가요. ${sec(s)} 남았어요.`, '', 'r']; return ['전용차로라 일반차와 섞이지 않고 달려요!', 'Wave']; },
     r => !r.near ? ['정류장 끝 횡단보도로 가요.'] : cross('S'),
   ],
   bus: [
     () => { const s = Signal.get('S', 'brtT'); return s.c === 'g' ? ['버스 초록불이에요! 가속을 누르고 계세요.', 'Jump', 'g'] : [`버스 모양 신호를 봐요. ${sec(s)} 뒤에 바뀌어요.`, 'Wave', 'r']; },
-    r => { const g = 195 - r.s; return r.open ? ['경사판이 나왔어요. 휠체어 손님도 바로 타요.', 'WinkWave'] : r.v < .4 && Math.abs(g) < EASY ? ['딱 맞게 섰어요! 이제 문을 열어 주세요.', 'Jump'] : g < 32 ? ['가속을 놓으세요. 저절로 맞춰 서요.', 'Notice'] : ['맨 앞 1번 자리까지 가요. 가속을 누르고 계세요.', 'MapRead']; },
+    r => { const g = 195 - r.s; return r.open ? ['경사판이 나왔어요. 휠체어 손님도 바로 타요.', 'Wave'] : r.v < .4 && Math.abs(g) < EASY ? ['딱 맞게 섰어요! 이제 문을 열어 주세요.', 'Jump'] : g < 32 ? ['가속을 놓으세요. 저절로 맞춰 서요.', 'Notice'] : ['맨 앞 1번 자리까지 가요. 가속을 누르고 계세요.', 'MapRead']; },
     () => ['전용차로가 비어 있어도 시속 50km까지만 달려요.', 'IdleThink'],
     () => { const s = Signal.get('N', 'brtR'); return s.c === 'g' ? ['우회전 화살표가 켜졌어요. 가속을 누르세요!', 'Jump', 'g'] : [`우회전 화살표를 기다려요. ${sec(s)} 남았어요.`, '', 'r']; },
     () => ['파란 유도선을 따라 저절로 돌아요. 계속 가속!', 'Jump'],
@@ -147,7 +152,7 @@ const TALK = {
   car: [
     () => ['반가워요, 브루미예요! ← 를 눌러 왼쪽 차로로 옮겨요.', 'Wave'],
     () => ['파란 선 안쪽은 버스만 다녀요. 1차로로 쭉 가요.', 'MapRead'],
-    r => { const l = Signal.get('N', 'nsL'), t = Signal.get('N', 'nsT'); if (r.uturn) return ['좋아요, 저절로 돌아요!', 'WinkWave', 'u']; return l.c === 'g' ? ['좌회전 신호예요! 지금 유턴하기를 누르세요.', 'Jump', 'g'] : t.c === 'g' ? ['맞은편 버스가 직진해 와요. 아직 돌면 안 돼요.', 'Surprised', 't'] : [`좌회전 화살표를 기다려요. ${sec(l)} 남았어요.`, '', 'r']; },
+    r => { const l = Signal.get('N', 'nsL'), t = Signal.get('N', 'nsT'); if (r.uturn) return ['좋아요, 저절로 돌아요!', 'Wave', 'u']; return l.c === 'g' ? ['좌회전 신호예요! 지금 유턴하기를 누르세요.', 'Jump', 'g'] : t.c === 'g' ? ['맞은편 버스가 직진해 와요. 아직 돌면 안 돼요.', 'Notice', 't'] : [`좌회전 화살표를 기다려요. ${sec(l)} 남았어요.`, '', 'r']; },
     () => ['잘했어요! 조금만 더 달리면 도착이에요.', 'Jump'],
   ],
 };
