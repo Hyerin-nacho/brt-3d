@@ -1,0 +1,157 @@
+/* 신호와 차량: 신호 순서, 차선별 주행, 버스 정차, 보행자 */
+'use strict';
+/* 신호 순서 (순서와 시간은 체험용 가정)
+   직진 → 좌회전·유턴 → 버스 전용 우회전 → 교차도로 직진 → 교차도로 좌회전 */
+const PHASES = [
+  { mv: ['nsT', 'brtT', 'pedEW'], g: 18, name: '기린대로 직진' },
+  { mv: ['nsL'], g: 9, name: '좌회전·유턴' },
+  { mv: ['brtR'], g: 8, name: '버스 전용 우회전' },
+  { mv: ['ewT', 'pedNS'], g: 17, name: '교차도로 직진 · 보행자 횡단' },
+  { mv: ['ewL'], g: 7, name: '교차도로 좌회전' },
+];
+const YEL = 3, RED = 1, CYCLE = PHASES.reduce((s, p) => s + p.g + YEL + RED, 0);
+const Signal = {
+  t: 0, off: { N: 0, S: 41, M: 0 },
+  phase(node) { let u = (((this.t + this.off[node]) % CYCLE) + CYCLE) % CYCLE; for (let i = 0; i < PHASES.length; i++) { const L = PHASES[i].g + YEL + RED; if (u < L) return { i, u, L }; u -= L; } return { i: 0, u: 0, L: 22 }; },
+  // 색과 남은 시간
+  get(node, mv) {
+    if (node === 'M') { const p = this.get('N', 'pedNS'); if (mv === 'pedNS') return p; const q = this.phase('N'); const left = this.until('N', 'pedNS'); if (q.i === 3) return { c: 'r', left: q.L - q.u }; return left <= YEL + RED ? { c: left > RED ? 'y' : 'r', left } : { c: 'g', left: left - YEL - RED }; }
+    const { i, u } = this.phase(node), P = PHASES[i];
+    if (P.mv.includes(mv)) { const g = mv === 'pedNS' || mv === 'pedEW' ? P.g - 1 : P.g; if (u < g) return { c: 'g', left: g - u }; if (u < P.g + YEL && mv[0] !== 'p') return { c: 'y', left: P.g + YEL - u }; }
+    return { c: 'r', left: this.until(node, mv) };
+  },
+  until(node, mv) { const { i, u, L } = this.phase(node); let s = L - u; for (let k = 1; k <= PHASES.length; k++) { const P = PHASES[(i + k) % PHASES.length]; if (P.mv.includes(mv)) return s; s += P.g + YEL + RED; } return s; },
+  // 원하는 신호가 sec 초 뒤 켜지도록 시각을 맞춘다 (체험 시작 때만)
+  align(node, mv, sec) { let s = 0; for (const P of PHASES) { if (P.mv.includes(mv)) break; s += P.g + YEL + RED; } this.off[node] = s - sec - this.t; },
+};
+
+/* ---------- 차량 모양 ---------- */
+/* 승용차: 앞뒤 단면을 이어 둥글게 만든 차체. 앞범퍼가 z=0, 앞이 +z.
+   pt=1 인 곳만 차 색을 입고, 유리·바퀴·등은 제 색을 지킨다 */
+const carMat = () => carMat.m || (carMat.m = paintable(LOW ? new T.MeshPhongMaterial({ vertexColors: true, shininess: 70, specular: 0x66727a }) : new T.MeshStandardMaterial({ vertexColors: true, roughness: .24, metalness: .25, envMapIntensity: 1.1 })));
+function paintable(m, posed) {
+  m.onBeforeCompile = s => {
+    if (posed) s.uniforms.tPose = { value: Pose.tex };
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float pt;' + (posed ? Pose.glsl : '')).replace('#include <color_vertex>', posed ? 'vColor=mix(color,color*pose(2.).xyz,pt);' : '#ifdef USE_INSTANCING_COLOR\nvColor=mix(color,color*instanceColor.xyz,pt);\n#else\nvColor=color;\n#endif');
+    if (posed) s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', 'vec4 cp=pose(0.);vec3 objectNormal=turnY(normal,cp.w);').replace('#include <begin_vertex>', 'vec3 transformed=turnY(position,cp.w)+cp.xyz;');
+  };
+  m.customProgramCacheKey = () => 'paint' + (posed ? 1 : 0); return m;
+}
+const posedDepth = () => { const m = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking }); m.onBeforeCompile = s => { s.uniforms.tPose = { value: Pose.tex }; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + Pose.glsl).replace('#include <begin_vertex>', 'vec4 cp=pose(0.);vec3 transformed=turnY(position,cp.w)+cp.xyz;'); }; m.customProgramCacheKey = () => 'posed'; return m; };
+function carGeo(suv, far) {
+  const key = (suv ? 1 : 0) + (far ? 2 : 0); if (carGeo.c && carGeo.c[key]) return carGeo.c[key];
+  const b = new Batch(), pt = [], up = suv ? .13 : 0, lerp = (a, c, t) => a + (c - a) * t, prof = (P, z) => { for (let i = 1; i < P.length; i++) if (z <= P[i][0]) { const t = (z - P[i - 1][0]) / (P[i][0] - P[i - 1][0]); return lerp(P[i - 1][1], P[i][1], t); } return P[P.length - 1][1]; };
+  // 앞에서 잰 거리 → 높이
+  const deck = suv ? [[0, .74], [.1, .88], [.5, 1.0], [1.2, 1.08], [4.3, 1.14], [4.5, 1.1], [4.56, .8]] : [[0, .62], [.1, .74], [.5, .86], [1.2, .95], [3.8, 1.02], [4.35, 1.03], [4.5, .96], [4.56, .74]];
+  const roof = suv ? [[0, 0], [1.12, 0], [1.13, 1.06], [1.95, 1.58], [2.4, 1.68], [3.4, 1.68], [4.02, 1.6], [4.44, 1.14], [4.45, 0], [5, 0]] : [[0, 0], [1.2, 0], [1.21, .95], [2.02, 1.39], [2.45, 1.46], [2.95, 1.45], [3.35, 1.36], [4.0, 1.03], [4.01, 0], [5, 0]];
+  const wide = [[0, .7], [.06, .8], [.25, .875], [.7, .905], [3.8, .905], [4.3, .87], [4.5, .8], [4.56, .7]], low = [[0, .3], [.2, .22], [4.3, .22], [4.56, .34]];
+  const Z = far ? [0, .1, .6, 1.2, 2.02, 2.95, suv ? 4.02 : 3.35, suv ? 4.44 : 4.0, 4.56] : [0, .04, .1, .25, .5, .85, 1.2, 1.45, 1.75, 2.02, 2.25, 2.45, 2.56, 2.64, 2.95, 3.15, 3.35, 3.6, ...(suv ? [3.8, 4.02, 4.2, 4.44] : [3.8, 4.0, 4.2, 4.35]), 4.5, 4.56];
+  const ring = z => { const w = prof(wide, z), d = prof(deck, z), r = prof(roof, z), k = r > d ? Math.min(1, (r - d) / .4) : 0, y0 = prof(low, z), top = Math.max(d + .035 * (z < .1 ? 0 : 1), r), cb = w * lerp(.9, .895, k), rt = w * lerp(.72, .7, k), sh = d - .03; return [[w * .9, y0], [w * .985, y0 + .13], [w, lerp(y0, sh, .55)], [w * .992, lerp(y0, sh, .82)], [w * .95, sh], [cb, d + .008], [lerp(cb, rt, .86), lerp(d + .01, top, .87)], [rt * .84, lerp(d + .02, top, .985)], [0, top]].map(p => [p[0], p[1], -z, k]); };
+  let G = Z.map(ring); if (far) G = G.map(r => [0, 2, 4, 5, 6, 8].map(i => r[i])); const M = G[0].length, idx = far ? [0, 2, 4, 5, 6, 8] : [0, 1, 2, 3, 4, 5, 6, 7, 8], sub = (a, c) => [a[0] - c[0], a[1] - c[1], a[2] - c[2]];
+  const N = G.map((r, i) => r.map((p, j) => { const u = sub(G[Math.max(0, i - 1)][j], G[Math.min(G.length - 1, i + 1)][j]), v = sub(r[Math.min(M - 1, j + 1)], r[Math.max(0, j - 1)]), n = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]; if (j === M - 1) n[0] = 0; const l = Math.hypot(...n) || 1; return n.map(q => q / l); }));
+  const GL = col('#0f161b'), WH = col('#ffffff'), BK = col('#15181a');
+  for (let i = 0; i < G.length - 1; i++) for (let j = 0; j < M - 1; j++) {
+    const a = G[i][j], c = G[i + 1][j], cab = a[3] > .02 && c[3] > .02 || (a[3] > .3 || c[3] > .3), band = idx[j], slope = Math.abs(G[i][M - 1][1] - G[i + 1][M - 1][1]) / (Z[i + 1] - Z[i]), pillar = Z[i] === 2.56 || (suv && Z[i] === 3.35), scr = slope > .33;
+    let k = 1; if (cab && band === 5) k = pillar ? 2 : a[3] < .25 && c[3] < .6 ? 1 : 0; if (cab && band >= 6 && scr) k = 0;
+    const C = k === 1 ? WH : k ? BK : GL, Q = [[i, j], [i, j + 1], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i + 1, j]];
+    for (const s of [1, -1]) for (const [x, y] of s < 0 ? Q : [Q[2], Q[1], Q[0], Q[5], Q[4], Q[3]]) { const p = G[x][y], n = N[x][y]; b.p.push(p[0] * s, p[1], p[2]); b.n.push(n[0] * s, n[1], n[2]); b.c.push(C.r, C.g, C.b); b.u.push(0, 0); pt.push(k === 1 ? 1 : 0); }
+  }
+  for (const [e, s] of [[0, 1], [G.length - 1, -1]]) { const r = G[e], z = r[0][2], y0 = r[0][1]; for (let j = 0; j < M - 1; j++) for (const q of [1, -1]) { const t = [[0, y0, z], [r[j][0] * q, r[j][1], z], [r[j + 1][0] * q, r[j + 1][1], z]]; if (q * s < 0) t.reverse(); for (const p of t) { b.p.push(...p); b.n.push(0, 0, s); b.c.push(1, 1, 1); b.u.push(0, 0); pt.push(1); } } }
+  const wAt = (z, y) => { const r = ring(z); for (let j = 1; j < 6; j++) if (y <= r[j][1] || j === 5) { const t = Math.max(0, Math.min(1, (y - r[j - 1][1]) / (r[j][1] - r[j - 1][1] || 1))); return lerp(r[j - 1][0], r[j][0], t); } };
+  const skin = (zs, y0, y1, xi, c, e = .006) => { for (const s of [1, -1]) { const P = zs.map(z => [wAt(z, (y0 + y1) / 2) + e, -z]), f0 = zs[0] < 1; P.unshift([xi, f0 ? -zs[0] + e : -zs[0] - e]); if (P[1]) P[1][1] = P[0][1]; for (let i = 0; i < P.length - 1; i++) { const [a, z0] = P[i], [b1, z1] = P[i + 1], q = [[a * s, y0, z0], [b1 * s, y0, z1], [b1 * s, y1, z1], [a * s, y0, z0], [b1 * s, y1, z1], [a * s, y1, z0]]; if ((s > 0) !== f0) q.reverse(); const C = col(c), nx = Math.abs(z1 - z0), nz = Math.abs(b1 - a), l = Math.hypot(nx, nz) || 1; for (const p of q) { b.p.push(...p); b.n.push(s * nx / l, 0, (f0 ? 1 : -1) * nz / l); b.c.push(C.r, C.g, C.b); b.u.push(0, 0); pt.push(0); } } } };
+  const H = up * .9, seg = far ? 8 : 18;
+  for (const z of [-.92, -3.62]) for (const s of [-1, 1]) { const cy = (r, w, x, c, n = seg) => { const g = new T.CylinderBufferGeometry(r, r, w, n); g.rotateZ(Math.PI / 2); b.add(g, c, M4(s * x, .34, z)); }; if (!far) cy(.385, .1, .858, '#0b0c0d'); cy(.33, .2, .811, '#191b1c'); cy(.225, .2, .816, '#a7adb1', far ? 6 : 12); if (!far) { cy(.06, .2, .82, '#3b3f42', 8); for (let i = 0; i < 5; i++) { const m = M4(s * .916, .34, z); m.multiply(new T.Matrix4().makeRotationX(i * Math.PI * .4)); b.box(-.003, .07, -.028, .003, .2, .028, '#6d7478', m); } } }
+  for (const s of [-1, 1]) {
+    const f = (a, c, y, h, z0, z1, k) => b.box(Math.min(s * a, s * c), y, z0, Math.max(s * a, s * c), y + h, z1, k);
+    
+    if (!far) {  f(.88, 1.02, .98 + up, .12, -1.62, -1.46, '#23282b'); f(.905, .912, .84 + up, .025, -2.5, -2.3, '#7f878b'); f(.905, .912, .84 + up, .025, -3.4, -3.2, '#7f878b'); f(.907, .911, .34, .62 + up, -2.578, -2.57, '#1a1d1f'); f(.907, .911, .4, .54 + up, -1.5, -1.492, '#1a1d1f'); f(.86, .9, .2, .1, -3.2, -1.35, '#1d2022'); }
+  }
+  skin([0, .1, .3], .5 + H, .6 + H, .4, '#dfe6e8'); skin([4.56, 4.5, 4.3], .72 + up, .84 + up, .42, '#a5160f'); if (!far) { skin([0, .1, .2], .53 + H, .575 + H, .46, '#ffffff', .012); skin([0, .08], .33, .4, .5, '#1d2225'); }
+  b.box(-.4, .5 + H, -.1, .4, .62 + H, .006, '#121517'); b.box(-.62, .3, -.12, .62, .4, .004, '#1a1d1f'); if (!far) { b.box(-.26, .42 + H * .3, 0, .26, .52 + H * .3, .014, '#e9ebe8'); b.box(-.26, .6 + up, -4.585, .26, .71 + up, -4.55, '#e9ebe8'); b.box(-.7, .24, -4.575, .7, .36, -4.5, '#1d2022'); }
+  while (pt.length < b.p.length / 3) pt.push(0);
+  const g = b.geometry(); g.setAttribute('pt', new T.Float32BufferAttribute(pt, 1)); g.deleteAttribute('uv'); (carGeo.c = carGeo.c || {})[key] = g; return g;
+}
+/* ---------- 차선과 주행 ---------- */
+const none = [];
+const Traffic = {
+  lanes: [], buses: [], obstacles: [],
+  init(scene) {
+    const add = (pts, stops, o = {}) => { const p = new Path(pts), L = { path: p, veh: [], v0: o.v0 || rnd(11.5, 13), stations: o.stations || [], on: true, id: o.id, bus: !!o.bus, side: o.side }; L.stops = stops.map(([x, z, node, mv]) => ({ s: p.near(x, z).s, node, mv })); L.stops.forEach((q, i) => { const [x, z] = stops[i]; const a = p.at(q.s), b = p.at(q.s + .1); q.s += (x - a.x) * (b.x - a.x) * 10 + (z - a.z) * (b.z - a.z) * 10; }); this.lanes.push(L); return L; };
+    for (const d of [1, -1]) { // d=1 남향(서쪽), d=-1 북향(동쪽)
+      const X = -d, [n1, n2] = d > 0 ? ['N', 'S'] : ['S', 'N'], mz = d > 0 ? -433 : -417;
+      const mid = x => [x, mz, 'M', 'nsT'], st = (x, n, mv) => [x, NODES[n] - d * 25.6, n, mv];
+      LANES.slice(1).forEach(x => add([[X * x, -d * 620], [X * x, d * 620]], [mid(X * x), st(X * x, 'N', 'nsT'), st(X * x, 'S', 'nsT')]));
+      const lx = X * LANES[0], bez = (p, n = 14) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n, u = 1 - t, w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]; return [0, 1].map(k => w.reduce((q, f, j) => q + f * p[j][k], 0)); });
+      // 마주 오는 좌회전 차와 겹치지 않도록 교차로 안쪽을 비켜 돈다
+      const exit = d > 0 ? 425 : -425, tl = n => { const z = NODES[n]; return bez([[lx, z - d * 14], [lx, z - d * 6], [d * 2, z + d * 1.7], [d * 14, z + d * 1.7]]); };
+      add([[lx, -d * 620], ...tl(n1), [exit, NODES[n1] + d * 1.7]], [...(n1 === 'N' ? [mid(lx)] : []), st(lx, n1, 'nsL')], { id: 'L' });
+      // 교차도로에서 좌회전해 들어온 차: 다음 네거리에서 좌회전 / 북쪽(남쪽) 끝으로
+      const into = n => { const z = NODES[n], e = z - d * 1.7; return [[exit, e], ...bez([[d * 14, e], [d * 5, e], [lx, z + d * 4], [lx, z + d * 14]])]; };
+      const ewStop = n => [d > 0 ? 31.6 : -31.6, NODES[n] - d * 1.7, n, 'ewL'];
+      add([...into(n1), ...tl(n2), [exit, NODES[n2] + d * 1.7]], [ewStop(n1), st(lx, n2, 'nsL')], { id: d < 0 ? 'NB1' : 'SB1' });
+      add([...into(n2), [lx, d * 620]], [ewStop(n2), ...(n2 === 'N' ? [mid(lx)] : [])], { id: 'O' });
+      // 버스
+      this[d > 0 ? 'busSB' : 'busNB'] = add(busLane(d), [[X * BUSX, mz + (d > 0 ? .5 : -.5), 'M', 'brtT'], [X * BUSX, NODES.N - d * 25.4, 'N', 'brtT'], [X * BUSX, NODES.S - d * 25.4, 'S', 'brtT']], { bus: 1, v0: 13.2, stations: STATIONS.filter(s => s.dir === d).map(s => ({ st: s, fronts: s.fronts.map(z => 620 + d * z).sort((a, b) => b - a) })).sort((a, b) => a.fronts[0] - b.fronts[0]) });
+    }
+    for (const n of ['N', 'S']) for (const d of [1, -1]) for (const o of [5.05, 8.35, 11.65]) add([[-d * 425, NODES[n] + d * o], [d * 425, NODES[n] + d * o]], [[-d * 31.6, NODES[n] + d * o, n, 'ewT']], { side: 1 });
+    // 차 채우기
+    const cars = []; const paint = ['#aeb9c4', '#8d9aa8', '#c9d0d6', '#e9ecee', '#5e6872', '#30363c', '#e9ecee', '#7f8fa3', '#454c55', '#7a2f33'];
+    for (const L of this.lanes) {
+      if (L.bus) { for (let i = 0; i < 5; i++) { const g = makeBus(); const v = { s: 1080 - i * 235 + (L === this.busSB ? 40 : 0), v: 8, L: 11, bus: true, g, dwell: 0, served: -1, door: 0, lane: L }; L.veh.push(v); this.buses.push(v); } continue; }
+      const gap = L.side ? 112 : L.id ? 78 : 66; for (let s = L.path.len - 8; s > 10; s -= rnd(gap * .5, gap * 1.5)) { if (L.stops.some(q => s - 5 < q.s + 28 && s > q.s)) continue; const v = { s, v: 8, L: 4.5, suv: rnd() < .45, lane: L }; L.veh.push(v); cars.push(v); }
+    }
+    this.cars = cars; const c = new T.Color(), mat = paintable(carMat().clone(), 1), dep = posedDepth();
+    cars.forEach((v, i) => { v.i = i; v.id = Pose.slot(); c.set(pick(paint)).convertSRGBToLinear(); Pose.set(v.id, 2, c.r, c.g, c.b, 1); });
+    this.sw = [0, 1].map(k => [0, 1, 1].map((q, i) => { const m = swarm(carGeo(k, q), mat, dep, cars.length); m.receiveShadow = !q; m.castShadow = i < 2; scene.add(m); return m; }));
+    for (let i = 0; i < 1500; i++) { Signal.t += .1; this.step(.1); } // 자연스러운 상태에서 시작
+  },
+  step(dt) {
+    for (const L of this.lanes) {
+      const V = L.veh, len = L.path.len; if (!L.on) continue;
+      const ob = !this.obstacles.length ? none : this.obstacles.map(o => { if (!L.bb) { L.bb = [1e9, 1e9, -1e9, -1e9]; for (let s = 0; s <= len; s += 2) { const q = L.path.at(s); L.bb = [Math.min(L.bb[0], q.x), Math.min(L.bb[1], q.z), Math.max(L.bb[2], q.x), Math.max(L.bb[3], q.z)]; } } const m = o.w + o.back; if (o.x < L.bb[0] - m || o.x > L.bb[2] + m || o.z < L.bb[1] - m || o.z > L.bb[3] + m) return null; // 차의 앞, 가운데, 뒤를 모두 보고 가장 먼저 닿는 곳에서 멈춘다
+        let s = 1e9; for (let k = 0, n = o.back ? Math.ceil(o.back / 2.5) : 0; k <= n; k++) { const t = n ? o.back * k / n : 0, q = L.path.near(o.x - (o.dx || 0) * t, o.z - (o.dz || 0) * t); if (q.d < o.w && q.s < s) s = q.s; } return s < 1e9 ? { s, v: o.v || 0 } : null; }).filter(Boolean);
+      const st = L.stops.map(q => ({ s: q.s, sig: Signal.get(q.node, q.mv) }));
+      for (let i = 0; i < V.length; i++) {
+        const v = V[i]; let vt = L.v0 * (v.bus ? 1 : .92 + .16 * ((v.i || 0) % 7) / 7); const lim = (gap, u = 0) => { vt = Math.min(vt, gap <= 0 ? 0 : Math.sqrt(u * u + 4.6 * gap)); };
+        const a = V[i - 1]; if (a) lim(a.s - a.L - 2 - v.s, a.v);
+        for (const o of ob) if (o.s > v.s - .5 && o.s - v.s < 60) lim(o.s - 2.2 - v.s, o.v);
+        for (const q of st) { const g = q.s - v.s; if (g > -.6 && (q.sig.c === 'r' || (q.sig.c === 'y' && g > v.v * v.v / 8))) lim(Math.max(0, g)); }
+        if (v.bus) {
+          if (v.dwell > 0) { v.dwell -= dt; if (v.hold) v.dwell = Math.max(v.dwell, 2); vt = 0; v.door = Math.min(1, v.door + dt * .9); if (v.dwell < 1.3) v.door = Math.max(0, v.dwell / 1.3); if (v.dwell <= 0) { v.door = 0; v.at = null; } }
+          else L.stations.forEach((q, k) => {
+            if (v.served >= k || v.s > q.fronts[0] + 2) return; const g = q.fronts[0] - v.s; if (g < 120) lim(g);
+            if (v.v < .25) q.fronts.forEach((f, b) => { if (v.dwell <= 0 && Math.abs(f - v.s) < 1.8) { v.dwell = 9; v.served = k; v.at = { st: q.st, bay: b }; v.v = 0; } });
+          });
+        }
+        v.v += Math.max(-7 * dt, Math.min(1.7 * dt, vt - v.v)); if (v.v < .02) v.v = 0; if (v.dwell > 0) v.v = 0; v.s += v.v * dt;
+      }
+      const f = V[0]; if (f && f.s > len + 4) { const last = V[V.length - 1]; if (V.length < 2 || last.s - last.L > 14) { V.shift(); f.s = 0; f.served = -1; V.push(f); } else { f.s = len + 5; f.v = 0; } }
+    }
+  },
+  pose(v, L) { const a = L.path.at(v.s), b = L.path.at(v.s - v.L * .8); const dx = a.x - b.x, dz = a.z - b.z, k = Math.hypot(dx, dz) || 1; v.x = a.x; v.z = a.z; v.dx = dx / k; v.dz = dz / k; },
+  m: new T.Matrix4(), q: new T.Quaternion(), e: new T.Euler(), sc: new T.Vector3(), f: new T.Vector3(), one: new T.Vector3(1, 1, 1), zero: new T.Vector3(0, 0, 0), pv: new T.Vector3(),
+  pack: 0, obT: 0,
+  draw(dt = .016) {
+    const C = cam.position, F = cam.getWorldDirection(this.f), high = C.y > 20, re = (this.pack -= dt) <= 0, S = [[[], [], []], [[], [], []]], O = sun.target.position, sr = sun.shadow.camera.right * 1.5 + 8; if (re) this.pack = .15; const R0 = LOW ? 28 : 55, R1 = LOW ? 280 : 460;
+    for (const L of this.lanes) for (const v of L.veh) {
+      this.pose(v, L); const hide = !L.on || v.s < 0 || v.s > L.path.len + 2, dx = v.x - C.x, dz = v.z - C.z, d = Math.hypot(dx, dz);
+      if (v.bus) { v.g.visible = !hide && d < 620 && (high || dx * F.x + dz * F.z > -16); if (!v.g.visible) continue; v.g.position.set(v.x, 0, v.z); v.g.rotation.y = Math.atan2(v.dx, v.dz); v.g.userData.setDoor(v.door); }
+      else { Pose.set(v.id, 0, v.x, hide ? -50 : 0, v.z, Math.atan2(v.dx, v.dz)); if (re && !hide && d < R1 && (high || dx * F.x + dz * F.z > -14)) S[v.suv ? 1 : 0][(high ? Math.max(d, C.y) : d) < R0 ? 0 : Math.hypot(v.x - O.x, v.z - O.z) < sr ? 1 : 2].push(v.id); }
+    }
+    if (re) S.forEach((q, k) => q.forEach((l, i) => this.sw[k][i].userData.fill(l)));
+  },
+  lane(id) { return this.lanes.find(l => l.id === id); },
+  // 앞을 막는 차까지의 거리 (직접 운전할 때)
+  ahead(x, z, dx, dz, w = 1.7) { let best = { gap: 999, v: 0 }; for (const L of this.lanes) if (L.on) for (const v of L.veh) { const mx = v.x - v.dx * v.L / 2 - x, mz = v.z - v.dz * v.L / 2 - z, f = mx * dx + mz * dz, l = Math.abs(mx * dz - mz * dx); if (f > 0 && l < w && f - v.L / 2 < best.gap) best = { gap: f - v.L / 2, v: v.v * (v.dx * dx + v.dz * dz) }; } return best; },
+  // 네모 두 개가 겹치는지: [앞 가운데 x, z, 진행 방향 dx, dz, 길이, 너비]
+  hit(a, b) {
+    const C = q => [q[0] - q[2] * q[4] / 2, q[1] - q[3] * q[4] / 2], p = C(a), r = C(b), X = r[0] - p[0], Z = r[1] - p[1];
+    for (const [x, z] of [[a[2], a[3]], [-a[3], a[2]], [b[2], b[3]], [-b[3], b[2]]]) { let w = 0; for (const q of [a, b]) w += Math.abs(q[2] * x + q[3] * z) * q[4] / 2 + Math.abs(-q[3] * x + q[2] * z) * q[5] / 2; if (Math.abs(X * x + Z * z) > w) return false; }
+    return true;
+  },
+  box(v) { return [v.x, v.z, v.dx, v.dz, v.L, v.bus ? 2.55 : 1.85]; },
+  // 이 네모에 다른 차가 있는지. t를 주면 옆에서 오는 차가 t초 뒤에 지나갈 자리까지 본다
+  at(b, t) { for (const L of this.lanes) if (L.on) for (const v of L.veh) if (Math.abs(v.x - b[0]) + Math.abs(v.z - b[1]) < 34 && this.hit(b, t && Math.abs(v.dx * b[2] + v.dz * b[3]) < .94 ? (e => [v.x + v.dx * e, v.z + v.dz * e, v.dx, v.dz, v.L + e, 1.85])(v.v * t) : this.box(v))) return v; return null; },
+  busy(x, z0, z1) { return this.lanes.some(L => L.on && L.veh.some(v => Math.abs(v.x - x) < 1.4 && v.z > z0 - 6 && v.z < z1 + 6)); },
+};
+
