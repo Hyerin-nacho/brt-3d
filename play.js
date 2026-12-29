@@ -7,7 +7,7 @@ let R, scene, cam, sun, hemi, sky, city, beacon, myBus, myCar;
 const G = { mode: 'menu', time: 'dusk', t: 0, run: null, pause: false };
 const orb = { x: 5.9, z: -325.5, y: 0, az: -.2185, el: .66, d: 128, h: 0 }, want = { ...orb };
 const AERIAL = { n: { x: 5.9, z: -325.5, az: -.2185, el: .66, d: 128, fov: 57, h: 0 }, s: { x: 8, z: 319, az: .207, el: .601, d: 177, fov: 54, h: 0 } };
-const me = { x: -24.5, z: -345, y: .15, yaw: 0, pitch: 0, push: 0, safe: [-24.5, -345], vx: 0, vz: 0, w: 0, qy: 0, qp: 0 }, look = { yaw: 0, pitch: 0, qy: 0, qp: 0 };
+const me = { x: -24.5, z: -345, y: .15, yaw: 0, pitch: 0, push: 0, safe: [-24.5, -345], vx: 0, vz: 0, aim: 0, foot: 0, bob: 0, qy: 0, qp: 0 }, look = { yaw: 0, pitch: 0, qy: 0, qp: 0 };
 // 내 눈 자리(차 안 좌표): 카메라가 여기 놓이고, 브루미가 여기를 바라본다
 const EYE = { ride: [-.08, 1.98, -3.5], open: [-3.4, 1.95, -11.4], bus: [.63, 1.84, -1.86], car: [.36, 1.27, -2.16] };
 const key = {}, stick = { x: 0, y: 0 }, pedal = { go: 0, br: 0 };
@@ -38,11 +38,12 @@ function zone(x, z) {
   return ax < 28.4 && Math.abs(z) < 610 ? W(.15) : { k: 'wall' };
 }
 function walk(dt) {
-  let f = (key.w ? 1 : 0) - (key.s ? 1 : 0) - stick.y, r = (key.d ? 1 : 0) - (key.a ? 1 : 0) + stick.x; let m = Math.hypot(f, r); if (m > 1) { f /= m; r /= m; }
-  // 브루미 따라가기: 목표를 향해 걷고, 빨간불이면 횡단보도 앞에서 기다린다
-  if (m > .05) Brumi.follow = false; else if (Brumi.follow && goal) { const gx = goal.x - me.x, gz = goal.z - me.z, d = Math.hypot(gx, gz); if (!ptr.size) { let a = Math.atan2(-gx, -gz) - me.yaw; a = Math.atan2(Math.sin(a), Math.cos(a)); me.w += (clamp(a * 2.4, -1.15, 1.15) - me.w) * Math.min(1, dt * 5); me.yaw += me.w * dt; me.pitch += (-.04 - me.pitch) * Math.min(1, dt * 1.6); } const q = [.8, 2.6].map(k => zone(me.x + gx / d * Math.min(k, d), me.z + gz / d * Math.min(k, d))).find(q => q.k === 'cross'), s = q && zone(me.x, me.z).k === 'walk' && Signal.get(q.n, q.mv); if (d > .6 && !(s && (s.c !== 'g' || s.left < 4.5))) { const a = Math.atan2(-gx, -gz) - me.yaw; const e = clamp(Math.cos(a) * 1.2, .2, 1); f = Math.cos(a) * e; r = -Math.sin(a) * e; m = 1; } }
-  // 멀미가 덜 나게 출발과 정지를 부드럽게 잇는다
-  const v = key.shift ? 6.2 : 4.2, sn = Math.sin(me.yaw), cs = Math.cos(me.yaw), k = 1 - Math.exp(-dt * 7); me.vx += ((-sn * f + cs * r) * v - me.vx) * k; me.vz += ((-cs * f - sn * r) * v - me.vz) * k; const dx = me.vx * dt, dz = me.vz * dt, from = zone(me.x, me.z);
+  let f = (key.w ? 1 : 0) - (key.s ? 1 : 0), r = (key.d ? 1 : 0) - (key.a ? 1 : 0), m = Math.hypot(f, r); if (m > 1) { f /= m; r /= m; }
+  { const q = Math.hypot(stick.x, stick.y); if (q > .14) { const g = Math.min(1, (q - .14) / .66) / q; f -= stick.y * g; r += stick.x * g; } m = Math.hypot(f, r); if (m > 1) { f /= m; r /= m; m = 1; } } // 가운데는 살짝 비워 두고, 끝까지 밀지 않아도 제 속도가 난다
+  // 시점은 내가 돌릴 때만 돈다. '목표 보기'를 누르면 한 번만 목표 쪽으로 돌아선다
+  if (me.aim) { if (ptr.size) me.aim = 0; const d = me.aim * (1 - Math.exp(-dt * 10)); me.yaw += d; me.aim -= d; me.pitch += (-.04 - me.pitch) * (1 - Math.exp(-dt * 10)); if (Math.abs(me.aim) < .004) me.aim = 0; }
+  // 누르면 바로 걷고 떼면 바로 선다. 0.1초쯤만 이어 줘서 툭 끊기지 않는다
+  const v = (key.shift ? 6.2 : 4.2) * (f < -.3 ? .8 : 1), sn = Math.sin(me.yaw), cs = Math.cos(me.yaw), k = 1 - Math.exp(-dt * (m > .05 ? 15 : 20)); me.vx += ((-sn * f + cs * r) * v - me.vx) * k; me.vz += ((-cs * f - sn * r) * v - me.vz) * k; const dx = me.vx * dt, dz = me.vz * dt, from = zone(me.x, me.z), ox = me.x, oz = me.z;
   let blocked = null;
   const go = (nx, nz) => {
     const q = zone(nx, nz); if (q.k === 'wall') return false;
@@ -53,7 +54,9 @@ function walk(dt) {
   if (Math.hypot(me.vx, me.vz) > .08) { if (!go(me.x + dx, me.z + dz)) { if (go(me.x + dx, me.z)) me.vz = 0; else if (go(me.x, me.z + dz)) me.vx = 0; else me.vx = me.vz = 0; } }
   me.push = blocked && m > .5 ? me.push + dt : 0;
   if (me.push > .8) { me.push = 0; G.bad++; blocked === 'red' ? warn('빨간불에는 건너지 않아요', '보행 신호가 초록으로 바뀔 때까지 기다려 주세요.') : warn('무단횡단 절대 금지', '다가오는 버스를 타려고 차도로 뛰어들면 큰 사고로 이어질 수 있어요. 횡단보도로 건너세요.'); }
-  const now = zone(me.x, me.z); if (now.k === 'walk') me.safe = [me.x, me.z]; me.y += ((now.y || 0) - me.y) * Math.min(1, dt * 6); me.moving = m > .05;
+  const now = zone(me.x, me.z); if (now.k === 'walk') me.safe = [me.x, me.z]; me.y += ((now.y || 0) - me.y) * Math.min(1, dt * 9); me.moving = m > .05;
+  // 발걸음에 맞춰 눈높이가 1cm 남짓 오르내린다 (움직임을 줄이도록 설정한 기기에서는 끈다)
+  const go2 = Math.hypot(me.x - ox, me.z - oz); me.foot = (me.foot + go2 / .78 * Math.PI) % TAU; me.bob += ((calm ? 0 : Math.min(1, go2 / dt / 4.2) * .013) - me.bob) * Math.min(1, dt * 10);
 }
 
 /* ---------- 안내 ---------- */
@@ -77,7 +80,7 @@ function sigPanel() {
 }
 
 /* ---------- 체험 흐름 ---------- */
-function resetWorld() { Traffic.lanes.forEach(l => l.on = true); Traffic.obstacles = []; Traffic.buses.forEach(b => b.hold = false); People.list.forEach(o => o.gone = false); myBus.visible = myCar.visible = false; action(); setGoal(null); show('msg', 0); show('end', 0); show('dash', 0); show('pedals', 0); show('stick', 0); show('info', 0); show('pins', 0); show('menu', 0); show('top', 1); show('tools', 1); Bus.wait = null; Bus.list.forEach(o => o.ramp = 0); G.bad = 0; G.t0 = G.t; G.pause = false; Object.keys(key).forEach(k => key[k] = 0); pedal.go = pedal.br = 0; stick.x = stick.y = 0; look.yaw = look.pitch = 0; Brumi.hush(); Brumi.follow = false; Brumi.sc = 1; Brumi.g = null; Brumi.once = 0; Brumi.bus = 0; Brumi.id = ''; if (Brumi.m) Brumi.play('Idle'); }
+function resetWorld() { Traffic.lanes.forEach(l => l.on = true); Traffic.obstacles = []; Traffic.buses.forEach(b => b.hold = false); People.list.forEach(o => o.gone = false); myBus.visible = myCar.visible = false; action(); setGoal(null); show('msg', 0); show('end', 0); show('dash', 0); show('pedals', 0); show('stick', 0); show('info', 0); show('pins', 0); show('menu', 0); show('top', 1); show('tools', 1); Bus.wait = null; Bus.list.forEach(o => o.ramp = 0); G.bad = 0; G.t0 = G.t; G.pause = false; Object.keys(key).forEach(k => key[k] = 0); pedal.go = pedal.br = 0; stick.x = stick.y = 0; look.yaw = look.pitch = 0; Brumi.hush(); Brumi.sc = 1; Brumi.g = null; Brumi.once = 0; Brumi.bus = 0; Brumi.id = ''; if (Brumi.m) Brumi.play('Idle'); }
 function summon(L, s) { const v = [...L.veh].filter(q => !q.hold).sort((a, b) => Math.abs(b.s - s) - Math.abs(a.s - s))[0]; for (const o of L.veh) if (o !== v && Math.abs(o.s - s) < 13.2) return o; L.veh.splice(L.veh.indexOf(v), 1); v.s = s; v.v = 9; v.dwell = 0; v.door = 0; v.at = null; v.served = -1; L.stations.forEach((q, k) => { if (s > q.fronts[2] - 5) v.served = k; }); L.veh.push(v); L.veh.sort((a, b) => b.s - a.s); return v; }
 // 정류장 앞을 비워 체험 버스가 바로 들어오게 한다
 function clearBuses(L, a, b) { for (const v of L.veh.filter(q => q.s > a && q.s < b)) for (let s = 700; s < 1200; s += 16) if (L.veh.every(o => o === v || Math.abs(o.s - s) > 14)) { v.s = s; v.dwell = 0; v.door = 0; v.at = null; v.v = 6; v.served = -1; L.stations.forEach((q, k) => { if (s > q.fronts[2] - 5) v.served = k; }); break; } L.veh.sort((x, y) => y.s - x.s); }
@@ -89,7 +92,7 @@ function skipRide(b) { const L = Traffic.busSB, st = L.stations[1]; let n = 0; f
 const local = (g, x, y, z) => new T.Vector3(x, y, z).applyAxisAngle(new T.Vector3(0, 1, 0), g.rotation.y).add(g.position);
 
 const RIDE = [
-  { t: '횡단보도 앞으로 가세요', p: '정류장이 도로 한가운데에 있어요. 횡단보도로 건너야 해요.', goal: [-23.4, -319, '횡단보도'], done: () => Math.hypot(me.x + 23.4, me.z + 319) < (Brumi.follow ? 1.8 : 5) || me.x > -19 },
+  { t: '횡단보도 앞으로 가세요', p: '정류장이 도로 한가운데에 있어요. 횡단보도로 건너야 해요.', goal: [-23.4, -319, '횡단보도'], done: () => Math.hypot(me.x + 23.4, me.z + 319) < 4 || me.x > -19 },
   { t: '초록불에 건너세요', p: '빨간불이면 기다려요. 신호판 맨 아래에서 남은 시간을 볼 수 있어요.', goal: [-5.3, -319, '중앙 보행섬'], enter: r => { soon('N', 'pedNS', 2, 7); const L = Traffic.busSB; r.b1 = summon(L, 620 - 414); r.b2 = summon(L, 620 - 428); r.b1.hold = r.b2.hold = true; }, done: () => me.x > -8 && me.x < -3 && me.z < -310 },
   { t: '승강장으로 올라가세요', p: '계단 없이 완만한 경사로예요. 버스가 연이어 와도 뛰지 마세요. 2번, 3번 자리에서도 탈 수 있어요.', goal: [-4.6, -334, '1번 승차 위치', .3], done: () => me.z < -327 && me.x > -8 },
   { t: '버스를 기다려요', p: '버스는 파란 선 안쪽 전용차로로 들어와요. 문이 열리면 근처로 가기만 해도 타요.', goal: [-4.6, -334, '1번 승차 위치', .3], tick: (r, dt) => {
@@ -106,7 +109,7 @@ const RIDE = [
     if (r.go && !r.skip && b.z > -228) { r.skip = 1; fade(() => skipRide(b)); }
     const s = b.z < -326 ? 'N' : b.z < 274 ? 'S' : null;
     if (r.go && s) { const d = (NODES[s] - 25) - b.z, q = Signal.get(s, 'brtT'); if (d < 110) tip = q.c === 'g' ? '앞의 버스 모양 신호가 초록이에요. 그대로 지나가요.' : `버스 모양 신호가 ${q.c === 'y' ? '주황' : '빨강'}이라 정지선에서 기다려요. ${Math.ceil(q.left)}초 남았어요.`; else if (b.v > 8) tip = '일반차와 섞이지 않고 전용차로로 달리고 있어요. 옆 차로와 견줘 보세요.'; }
-    if (b.at && b.at.st.id === 'us') { b.hold = true; tip = `운동장 네거리 정류장이에요. 앞에 버스가 있어도 ${b.at.bay + 1}번 자리에서 바로 내려요. 뛰지 마세요.`; if (b.door > .85) return $('t-tip').textContent = tip, action('버스에서 내리기', () => fade(() => { const z = b.at.bay === 2 ? -6.15 : -1.6, p = local(b.g, -2.7, 0, z); Object.assign(me, { x: p.x, z: p.z, y: .3, yaw: -.05, pitch: -.03 }); Traffic.busSB.veh.forEach(v => v.hold = false); Signal.align('S', 'pedNS', 3); G.mode = 'walk'; r.chase = false; show('stick', touch); $('help').innerHTML = '<kbd>W A S D</kbd> 걷기 · <kbd>끌기</kbd> 둘러보기 · <kbd>F</kbd> 브루미 따라가기'; tools(); next(); })); }
+    if (b.at && b.at.st.id === 'us') { b.hold = true; tip = `운동장 네거리 정류장이에요. 앞에 버스가 있어도 ${b.at.bay + 1}번 자리에서 바로 내려요. 뛰지 마세요.`; if (b.door > .85) return $('t-tip').textContent = tip, action('버스에서 내리기', () => fade(() => { const z = b.at.bay === 2 ? -6.15 : -1.6, p = local(b.g, -2.7, 0, z); Object.assign(me, { x: p.x, z: p.z, y: .3, yaw: -.05, pitch: -.03 }); Traffic.busSB.veh.forEach(v => v.hold = false); Signal.align('S', 'pedNS', 3); G.mode = 'walk'; r.chase = false; show('stick', touch); $('help').innerHTML = '<kbd>W A S D</kbd> 걷기 · <kbd>끌기</kbd> 둘러보기 · <kbd>F</kbd> 목표 보기'; tools(); next(); })); }
     $('t-tip').textContent = tip; action(); }, done: () => false },
   { t: '횡단보도로 인도까지 가세요', p: '내린 뒤에도 무단횡단은 금지예요. 정류장 끝 횡단보도에서 초록불을 기다려요.', goal: [-5.2, 321, '횡단보도'], tick: r => { if (!r.near && me.z < 322) { r.near = 1; setGoal(-22.5, 319, '건너편 인도'); soon('S', 'pedNS', 2, 7); } }, done: () => me.x < -20.2 },
 ];
@@ -137,7 +140,7 @@ const COURSES = {
 function start(kind) {
   fade(() => {
     resetWorld(); const r = G.run = { kind, i: -1, v: 0 }, c = COURSES[kind]; sigL3 = '';
-    if (kind === 'ride') { Object.assign(me, { x: -24.6, z: -332, y: .15, yaw: Math.PI + .25, pitch: -.02, push: 0 }); G.mode = 'walk'; Signal.align('N', 'pedNS', 5); clearBuses(Traffic.busSB, 100, 330); Bus.await(-5.15, -338.15, Math.PI / 2); show('stick', touch); $('help').innerHTML = '<kbd>W A S D</kbd> 걷기 · <kbd>Shift</kbd> 달리기 · <kbd>끌기</kbd> 둘러보기 · <kbd>F</kbd> 브루미 따라가기 · <kbd>E</kbd> 타기/내리기'; }
+    if (kind === 'ride') { Object.assign(me, { x: -24.6, z: -332, y: .15, yaw: Math.PI + .25, pitch: -.02, push: 0 }); G.mode = 'walk'; Signal.align('N', 'pedNS', 5); clearBuses(Traffic.busSB, 100, 330); Bus.await(-5.15, -338.15, Math.PI / 2); show('stick', touch); $('help').innerHTML = '<kbd>W A S D</kbd> 걷기 · <kbd>Shift</kbd> 달리기 · <kbd>끌기</kbd> 둘러보기 · <kbd>F</kbd> 목표 보기 · <kbd>E</kbd> 타기/내리기'; }
     else {
       G.mode = 'drive'; r.dir = -1; r.view = 0; r.chase = false; show('dash', 1); show('pedals', touch); $('p-l').hidden = $('p-r').hidden = kind === 'bus'; document.body.classList.toggle('car', kind === 'car');
       if (kind === 'bus') { const p = r.path = busRightPath(); r.s = 58; r.sN = p.near(5.25, -250).s - .4; r.stops = [[p.near(1.75, 325).s, 'S', 'brtT'], [r.sN, 'N', 'brtR']]; Traffic.busNB.on = false; myBus.visible = true; Signal.align('S', 'brtT', 5); Bus.await(5.15, 236.15, -Math.PI / 2); }
@@ -184,7 +187,7 @@ function photo(w, h, key) {
 const qrLib = () => window.qrcode ? Promise.resolve() : new Promise(r => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js'; s.onload = s.onerror = () => r(); setTimeout(r, 4000); document.head.append(s); });
 async function makeCard() {
   const key = shotKey(), done = key !== 'menu', A = SHOT[key], dd = dday(), W = 1080, H = 1350, P = 900, img = photo(W, P, key); await qrLib();
-  const F = (w, s) => `${w} ${s}px "Pretendard Variable",Pretendard,"Malgun Gothic",sans-serif`; return canvas(W, H, g => {
+  const F = (w, s) => `${w} ${s}px "BRT UI","Malgun Gothic",sans-serif`; return canvas(W, H, g => {
     g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(img, 0, 0); g.textBaseline = 'alphabetic'; g.fillStyle = '#0A5540'; g.fillRect(0, P, W, 12);
     let qr = 0; if (window.qrcode) { const q = qrcode(0, 'M'); q.addData(LINK); q.make(); const n = q.getModuleCount(), s = Math.floor(250 / n), x0 = W - 60 - n * s, y0 = P + 72; g.fillStyle = '#191F28'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect(x0 + x * s, y0 + y * s, s, s); g.font = F(700, 27); g.fillStyle = '#0A5540'; g.textAlign = 'center'; g.fillText('찍으면 바로 체험', x0 + n * s / 2, y0 + n * s + 48); qr = 1; }
     g.textAlign = 'left'; g.fillStyle = '#0A5540'; g.font = F(700, 34); g.fillText('기린대로 BRT 알아보기', 60, P + 104); g.fillStyle = '#191F28'; g.font = F(800, 66); const T2 = A.t; g.fillText(T2[0], 58, P + 194); g.fillText(T2[1], 58, P + 276);
@@ -307,7 +310,7 @@ function camera(dt) {
     if (G.mode === 'menu' && !phone.matches) cam.setViewOffset(innerWidth, innerHeight, -215, 0, innerWidth, innerHeight); else if (G.mode === 'menu') cam.setViewOffset(innerWidth, innerHeight, 0, innerHeight * (innerWidth > innerHeight ? .24 : .33), innerWidth, innerHeight); else if (cam.view) cam.clearViewOffset();
   } else {
     if (cam.view) cam.clearViewOffset(); const fov = asp > 1 ? 66 : 78;
-    if (G.mode === 'walk') { setCam(me.x, me.y + 1.62, me.z, me.yaw, me.pitch, fov, .1); fx = me.x; fz = me.z; }
+    if (G.mode === 'walk') { setCam(me.x, me.y + 1.62 + me.bob * Math.sin(me.foot), me.z, me.yaw, me.pitch, fov, .1); fx = me.x; fz = me.z; }
     else if (G.mode === 'ride' && G.run.chase) { const g = G.run.bus.g; orbit(g, true, G.run.view === 2, fov); fx = g.position.x; fz = g.position.z; }
     else if (G.mode === 'ride') { const g = G.run.bus.g, p = local(g, ...EYE.ride); setCam(p.x, p.y, p.z, g.rotation.y + Math.PI + look.yaw, look.pitch, fov, .06); fx = p.x; fz = p.z; }
     else { recenter(dt); const r = G.run, o = r.kind === 'bus' ? myBus : myCar, bus = r.kind === 'bus'; let p, y = o.rotation.y + Math.PI;
@@ -347,12 +350,11 @@ function bind() {
   const st = $('stick'), mv = e => { const b = st.getBoundingClientRect(); let x = (e.clientX - b.left) / b.width * 2 - 1, y = (e.clientY - b.top) / b.height * 2 - 1; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } stick.x = x; stick.y = y; st.firstElementChild.style.transform = `translate(${x * 40}px,${y * 40}px)`; }, off = () => { stick.x = stick.y = 0; st.firstElementChild.style.transform = ''; };
   st.addEventListener('pointerdown', e => { st.setPointerCapture(e.pointerId); mv(e); }); st.addEventListener('pointermove', e => { if (st.hasPointerCapture(e.pointerId)) mv(e); }); st.addEventListener('pointerup', off); st.addEventListener('pointercancel', off);
   for (const [id, k] of [['p-g', 'go'], ['p-b', 'br']]) { const b = $(id), s = q => { pedal[k] = q; b.classList.toggle('on', !!q); }; b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); s(1); }); b.addEventListener('pointerup', () => s(0)); b.addEventListener('pointercancel', () => s(0)); b.addEventListener('contextmenu', e => e.preventDefault()); }
-  $('say-b').onclick = () => { Brumi.follow = !Brumi.follow; if (Brumi.follow) Brumi.play('Wave', 1); }; $('m-share').onclick = $('e-share').onclick = share; $('sh-pic').onclick = sendPic; $('sh-copy').onclick = copyLink; $('sh-x').onclick = () => { show('share', 0); show('sh-t', 0); };
+  $('say-b').onclick = $('w-fol').onclick = () => { if (G.mode === 'walk' && goal) { const a = Math.atan2(me.x - goal.x, me.z - goal.z) - me.yaw; me.aim = Math.atan2(Math.sin(a), Math.cos(a)); } }; $('e-share').onclick = share; $('sh-pic').onclick = sendPic; $('sh-copy').onclick = copyLink; $('sh-x').onclick = () => { show('share', 0); show('sh-t', 0); };
   $('p-l').onclick = () => laneMove(-1); $('p-r').onclick = () => laneMove(1);
-  $('r-ride').onclick = () => start('ride'); $('r-bus').onclick = () => start('bus'); $('r-car').onclick = () => start('car'); $('r-look').onclick = () => { resetWorld(); fly('n'); };
   $('b-back').onclick = goBack; $('i-next').onclick = () => focus(PINS[(PINS.indexOf(near) + 1) % PINS.length]); $('b-home').onclick = $('e-home').onclick = home; $('b-n').onclick = () => { fly('n'); }; $('b-s').onclick = () => { fly('s'); }; $('b-cam').onclick = () => { if (G.run) { const r = G.run; r.view = ((r.view || 0) + 1) % 3; r.chase = r.view > 0; r.fwd = 1; look.yaw = look.pitch = 0; People.dirty = true; People.pack = Traffic.pack = 0; sayUp = false; } };
   for (const k of ['day', 'dusk', 'night']) $('tm-' + k).onclick = () => setTime(k); $('b-time').onclick = () => setTime({ day: 'dusk', dusk: 'night', night: 'day' }[G.time]); document.body.classList.toggle('tc', touch);
-  { const b = $('w-run'), s = q => { key.shift = q; b.classList.toggle('on', !!q); }; b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); s(1); }); for (const k of ['pointerup', 'pointercancel']) b.addEventListener(k, () => s(0)); b.addEventListener('contextmenu', e => e.preventDefault()); $('w-fol').onclick = () => $('say-b').click(); }
+  { const b = $('w-run'), s = q => { key.shift = q; b.classList.toggle('on', !!q); }; b.addEventListener('pointerdown', e => { b.setPointerCapture(e.pointerId); s(1); }); for (const k of ['pointerup', 'pointercancel']) b.addEventListener(k, () => s(0)); b.addEventListener('contextmenu', e => e.preventDefault()); }
   $('pins').replaceChildren(...PINS.map(p => { const b = p.el = Object.assign(document.createElement('button'), { className: 'pin', textContent: p.t }); b.onclick = () => focus(p); return b; }));
   $('tags').replaceChildren(...TAGS.map(t => Object.assign(document.createElement('span'), { textContent: t[0] })));
   const size = () => { R.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }; addEventListener('resize', size); size();
@@ -369,7 +371,7 @@ function tick(dt) {
 }
 const pv = new T.Vector3();
 function hud() {
-  { const f = G.mode === 'walk' && !!goal; if ($('w-fol').hidden === f) $('w-fol').hidden = !f; $('w-fol').classList.toggle('on', Brumi.follow); $('w-fol').setAttribute('aria-pressed', Brumi.follow); }
+  { const f = G.mode === 'walk' && !!goal; if ($('w-fol').hidden === f) $('w-fol').hidden = !f; if (f) { const a = Math.atan2(me.x - goal.x, me.z - goal.z) - me.yaw; $('w-fol').classList.toggle('on', Math.cos(a) < .7); } }
   if (!$('top').hidden) { sigPanel(); show('goal', !!goal); if (goal) { const p = G.mode === 'walk' ? me : { x: cam.position.x, z: cam.position.z }, dx = goal.x - p.x, dz = goal.z - p.z, e = eul.setFromQuaternion(cam.quaternion, 'YXZ').y; $('g-text').textContent = `${goal.text} ${Math.round(Math.hypot(dx, dz))}m`; $('g-arrow').style.transform = `rotate(${Math.atan2(dx, -dz) + e}rad)`; } }
 }
 const TAGS = [['휠체어 자리', .76, 1.72, -5.1], ['경사판 나오는 문', -1.15, 1.25, -6.15], ['교통약자석', .96, 1.95, -6.9], ['낮은 하차벨', 1.1, 1.15, -5.68], ['낮은 바닥, 계단 없음', 0, .36, -5.4]];
@@ -380,7 +382,7 @@ let sayUp = false, sayT = 0;
 let boxT = 0, boxL = '', boxV = [0, 0, 0];
 function bubble(dt) {
   const e = $('say'), on = !!Brumi.line && msgT <= 0 && !$('top').hidden; if (e.hidden === on) e.hidden = !on; if (!on) return;
-  if ($('say-t').textContent !== Brumi.line) $('say-t').textContent = Brumi.line; const f = G.mode === 'walk' && !!goal; $('say-b').hidden = !f; if (f) { const t = Brumi.follow ? '혼자 걷기' : '브루미 따라가기'; if ($('say-b').textContent !== t) $('say-b').textContent = t; }
+  if ($('say-t').textContent !== Brumi.line) $('say-t').textContent = Brumi.line; const f = G.mode === 'walk' && !!goal; if ($('say-b').hidden === f) $('say-b').hidden = !f;
   const narrow = phone.matches; if ((boxT -= dt) <= 0 || boxL !== Brumi.line) { boxT = .25; boxL = Brumi.line; boxV = [($(narrow ? 'top' : 'task')[narrow ? 'lastElementChild' : 'self'] || $('task')).getBoundingClientRect().bottom + 10, e.offsetWidth, e.offsetHeight]; } const [top, w, h] = boxV; let x = 0, y = 0, ok = false;
   if (Brumi.on && Brumi.m) { pv.set(Brumi.x, Brumi.y + 1.42 * Brumi.sc, Brumi.z); const d = pv.distanceTo(cam.position); pv.project(cam); x = (pv.x + 1) / 2 * innerWidth; y = (1 - pv.y) / 2 * innerHeight - h - 12; ok = pv.z < 1 && d > .5 && d < 9 && x > 30 && x < innerWidth - 30 && y > top - 46 && y + h < innerHeight - (phone.matches ? 190 : 110); }
   if (ok !== sayUp && (sayT += dt) > .3) { sayUp = ok; sayT = 0; } else if (ok === sayUp) sayT = 0; const up = sayUp && ok; e.classList.toggle('up', up);
@@ -394,21 +396,51 @@ function frame(now) {
   if (raw < .5) { slow += raw; if (++frames === 50) { const f = 50 / slow; slow = frames = 0; if (f < 38 && tier < 4) quality(tier + 1); else if (f > 57 && tier > 0 && ++calmN > 7) { calmN = 0; if (tier < worst) quality(tier - 1); } } }
 }
 
+/* ---------- 3D 화면 준비 ----------
+   셰이더(색을 칠하는 작은 프로그램) 수십 개를 하나씩 기다리지 않고 한꺼번에 맡긴 뒤, 다 되면 이어 붙인다 */
+const Warm = {
+  pm: null, mats: new Set(),
+  // three.js 가 맡기자마자 결과를 묻는 것을 잠시 막는다
+  send(f) { const gl = R.getContext(), q = gl.getProgramParameter; gl.getProgramParameter = (p, k) => k === gl.ACTIVE_UNIFORMS ? 0 : q.call(gl, p, k); try { f(); } finally { delete gl.getProgramParameter; } },
+  sky() { R.debug.checkShaderErrors = false; this.send(() => { const p = this.pm = new T.PMREMGenerator(R); p.compileEquirectangularShader(); for (const k of ['_blurMaterial', '_equirectShader', '_cubemapShader']) if (p[k]) this.mats.add(p[k]); }); },
+  all() {
+    const swap = [], fog = scene.fog, env = scene.environment, rt = new T.WebGLRenderTarget(4, 4), side = { 0: T.BackSide, 1: T.FrontSide, 2: T.DoubleSide }, gen = {};
+    this.send(() => {
+      R.compile(scene, cam); scene.traverse(o => { if (o.material) this.mats.add(o.material); });
+      // 그림자용
+      scene.traverse(o => { if (!o.material) return; swap.push([o, o.material]); const m = o.material; let d = null; if (o.castShadow) { const s = m.shadowSide !== null ? m.shadowSide : side[m.side]; if (o.customDepthMaterial) { d = o.customDepthMaterial; d.side = s; } else { const mo = !!(m.morphTargets && o.geometry.morphAttributes.position), sk = !!(o.isSkinnedMesh && m.skinning), k = [mo, sk, s].join(); d = gen[k] || (gen[k] = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, morphTargets: mo, skinning: sk, side: s })); } this.mats.add(d); } o.material = d; });
+      scene.fog = scene.environment = null; R.setRenderTarget(rt); R.compile(scene, cam); R.setRenderTarget(null);
+    });
+    for (const [o, m] of swap) o.material = m; scene.fog = fog; scene.environment = env; rt.dispose();
+  },
+  async done(most = 20000) {
+    const gl = R.getContext(), x = gl.getExtension('KHR_parallel_shader_compile'), t = performance.now(); if (x) while (R.info.programs.some(p => p.getUniforms().seq.length === 0 && !gl.getProgramParameter(p.program, x.COMPLETION_STATUS_KHR)) && performance.now() - t < most) await new Promise(r => setTimeout(r, 12));
+    for (const p of R.info.programs) { const u = p.getUniforms(); if (!u.seq.length) { const n = new u.constructor(gl, p.program); u.seq = n.seq; u.map = n.map; } }
+    for (const m of this.mats) { const q = R.properties.get(m); if (q.currentProgram) { const u = q.currentProgram.getUniforms(); q.uniformsList = u.constructor.seqWithValue(u.seq, q.uniforms); } } this.mats.clear();
+  },
+};
+
 /* ---------- 시작 ---------- */
-function boot() {
+// 준비가 덜 됐을 때 누르면 기억해 두었다가, 다 되면 바로 시작한다
+const ROLES = { ride: () => start('ride'), bus: () => start('bus'), car: () => start('car'), look: () => { resetWorld(); fly('n'); }, share: () => share() }; let wish = '', prog = 0;
+const progress = v => { prog = Math.max(prog, v); $('load').textContent = (wish ? '준비되면 바로 시작할게요 ' : '거리를 준비하는 중 ') + Math.round(prog * 100) + '%'; $('load').style.setProperty('--p', prog * 100 + '%'); };
+const ask = k => { if (G.ready) return ROLES[k](); wish = k; for (const b of ['ride', 'bus', 'car', 'look']) $('r-' + b).classList.toggle('wait', b === k); progress(prog); };
+for (const k of ['ride', 'bus', 'car', 'look']) $('r-' + k).onclick = () => ask(k); $('m-share').onclick = () => ask('share');
+async function boot() {
   try { R = new T.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' }); } catch (e) { $('load').textContent = '이 브라우저에서는 3D 화면(WebGL)을 켤 수 없어요. 다른 브라우저로 열어 주세요.'; return; }
   ratio = base = Math.min(devicePixelRatio || 1, LOW ? 1.4 : 1.6); R.setPixelRatio(ratio); R.outputEncoding = T.sRGBEncoding; R.toneMapping = T.ACESFilmicToneMapping; R.shadowMap.enabled = true; R.shadowMap.type = LOW ? T.PCFShadowMap : T.PCFSoftShadowMap; R.shadowMap.autoUpdate = false;
-  scene = new T.Scene(); scene.fog = new T.Fog(0xffffff, 160, 1050); cam = new T.PerspectiveCamera(57, 1, 1, 2600); cam.position.set(0, 90, -200);
+  Warm.sky(); await breath(); scene = new T.Scene(); scene.fog = new T.Fog(0xffffff, 160, 1050); cam = new T.PerspectiveCamera(57, 1, 1, 2600); cam.position.set(0, 90, -200);
   sky = new T.Mesh(new T.SphereBufferGeometry(1900, 24, 24), new T.MeshBasicMaterial({ side: T.BackSide, fog: false, depthWrite: false, toneMapped: false })); sky.renderOrder = -1; scene.add(sky);
   hemi = new T.HemisphereLight(0xffffff, 0x888888, .7); sun = new T.DirectionalLight(0xffffff, 1.3); sun.castShadow = true; sun.shadow.mapSize.setScalar(LOW ? 1024 : 2048); sun.shadow.camera.near = 20; sun.shadow.camera.far = 520; sun.shadow.bias = -.0006; sun.shadow.normalBias = .06; scene.add(hemi, sun, sun.target);
-  Pose.init(); Bus.init(scene); city = buildCity(scene); Traffic.init(scene); People.data = ART.rig && ART.people.width > 8 ? { json: ART.rig, img: ART.people } : null; People.init(scene); Brumi.init(scene, ART.pal);
+  Pose.init(); Bus.init(scene); await breath(); progress(.2); city = await buildCity(scene, v => progress(.2 + v * .5)); await breath(); Traffic.init(scene); progress(.75); await crew; People.data = ART.rig && ART.people.width > 8 ? { json: ART.rig, img: ART.people } : null; People.init(scene); await breath(); Brumi.init(scene, ART.pal); progress(.8);
   myBus = makeBus(); myCar = new T.Group(); { const m = new T.InstancedMesh(carGeo(false), carMat(), 1); m.setMatrixAt(0, new T.Matrix4()); m.setColorAt(0, new T.Color('#c23a2c').convertSRGBToLinear()); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; myCar.add(m, carCabin()); } myBus.visible = myCar.visible = false; scene.add(myCar);
   beacon = new T.Group(); const bm = new T.MeshBasicMaterial({ color: 0xffcb2e, transparent: true, opacity: .35, side: T.DoubleSide, depthWrite: false, fog: false }), c1 = new T.Mesh(new T.CylinderBufferGeometry(.5, .5, 9, 24, 1, true), bm); c1.position.y = 4.5; const ring = new T.Mesh(new T.RingBufferGeometry(.75, 1.05, 36), new T.MeshBasicMaterial({ color: 0xffcb2e, side: T.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 })); ring.rotation.x = -Math.PI / 2; ring.position.y = .06; beacon.add(c1, ring); beacon.visible = false; scene.add(beacon);
   lensRow('s-brt', [['bus', 'r'], ['bus', 'y'], ['bus', 'g']]); lensRow('s-gen', [['dot', 'r'], ['dot', 'y'], ['dot', 'g']]);
-  bind(); setTime('day'); for (const b of ['ride', 'bus', 'car', 'look']) $('r-' + b).disabled = false; show('load', 0); requestAnimationFrame(t => { last = t; frame(t); });
+  bind(); await Warm.done(); setTime('day'); await breath(); progress(.85); Warm.all(); await Warm.done(); progress(.95); await breath();
+  requestAnimationFrame(t => { last = t; frame(t); G.ready = 1; document.body.classList.add('ready'); show('load', 0); for (const b of ['ride', 'bus', 'car', 'look']) $('r-' + b).classList.remove('wait'); if (wish) setTimeout(() => ROLES[wish](), 60); });
 }
 if (typeof THREE === 'undefined') $('load').textContent = '3D 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.';
 else {
-  const words = '버스전용24시간무단횡단금지기린대로백제서신동전주역청·한옥마을호남제일문가련광장도로좌회신호보', fonts = document.fonts && document.fonts.load ? Promise.race([Promise.all([document.fonts.load('700 40px "IBM Plex Sans KR"', words), document.fonts.load('500 40px "IBM Plex Sans KR"', words), document.fonts.load('40px "Do Hyeon"', [...SHOPS, ...BILLS, ...FILMS].flat().join('') + '자동차전시장전자제품백화점한방병원복합쇼핑몰')]), new Promise(r => setTimeout(r, 2500))]).catch(() => { }) : 0;
-  Promise.all([fonts, loadArt(v => { $('load').textContent = v < 1 ? `거리 사진을 불러오는 중 ${Math.round(v * 100)}%` : '거리를 짓는 중…'; })]).then(() => setTimeout(boot, 30));
+  const fonts = document.fonts && document.fonts.load ? Promise.race([Promise.all(['700 40px "BRT Sign"', '500 40px "BRT Sign"', '40px "BRT Shop"'].map(f => document.fonts.load(f, '버스'))), new Promise(r => setTimeout(r, 2500))]).catch(() => { }) : 0;
+  progress(.05); Promise.all([fonts, loadArt()]).then(() => { progress(.12); setTimeout(boot, 0); });
 }

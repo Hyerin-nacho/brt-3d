@@ -30,25 +30,38 @@ const rnd = (a = 1, b) => { seed = (seed * 16807) % 2147483647; const r = seed /
 const pick = a => a[Math.floor(rnd() * a.length)];
 const colorCache = {};
 const col = h => colorCache[h] || (colorCache[h] = new T.Color(h).convertSRGBToLinear());
+const M3 = new T.Matrix3(), breath = () => new Promise(r => setTimeout(r, 0)); // breath: 오래 걸리는 일 사이에 화면이 움직일 틈을 준다
 const M4 = (x = 0, y = 0, z = 0, ry = 0, sx = 1, sy = 1, sz = 1) =>
   new T.Matrix4().compose(new T.Vector3(x, y, z), new T.Quaternion().setFromEuler(new T.Euler(0, ry, 0)), new T.Vector3(sx, sy, sz));
 
 // 삼각형 목록을 가벼운 모양으로 묶는다: 네모는 꼭짓점을 나눠 쓰고, 방향·색은 작은 숫자로 담는다
-function pack(l, [P, N, C, U]) {
-  const n = l.length, src = new Uint32Array(n * 3), ix = new Uint32Array(n * 3); let v = 0; const same = (a, b) => P[a * 3] === P[b * 3] && P[a * 3 + 1] === P[b * 3 + 1] && P[a * 3 + 2] === P[b * 3 + 2] && N[a * 3] === N[b * 3] && N[a * 3 + 1] === N[b * 3 + 1] && N[a * 3 + 2] === N[b * 3 + 2] && U[a * 2] === U[b * 2] && U[a * 2 + 1] === U[b * 2 + 1] && C[a * 3] === C[b * 3] && C[a * 3 + 1] === C[b * 3 + 1] && C[a * 3 + 2] === C[b * 3 + 2];
+function pack(l, b) {
+  const P = b.p.a, N = b.n.a, C = b.c.a, U = b.u.a;
+  const n = l.length, src = new Uint32Array(n * 3), ix = new Uint32Array(n * 3); let v = 0; const same = (a, b) => { const x = a * 3, y = b * 3; return P[x] === P[y] && P[x + 1] === P[y + 1] && P[x + 2] === P[y + 2] && N[x] === N[y] && N[x + 1] === N[y + 1] && N[x + 2] === N[y + 2] && U[a * 2] === U[b * 2] && U[a * 2 + 1] === U[b * 2 + 1] && C[x] === C[y] && C[x + 1] === C[y + 1] && C[x + 2] === C[y + 2]; };
   for (let j = 0; j < n; j++) { const s = l[j] / 3; for (let q = 0; q < 3; q++) { let hit = -1; if (j) for (let b = 0; b < 3; b++) { const o = ix[(j - 1) * 3 + b]; if (same(src[o], s + q)) { hit = o; break; } } if (hit < 0) { hit = v; src[v++] = s + q; } ix[j * 3 + q] = hit; } }
-  const p = new Float32Array(v * 3), no = new Int8Array(v * 4), co = new Uint16Array(v * 4), u = new Float32Array(v * 2); for (let i = 0; i < v; i++) { const s = src[i]; for (let q = 0; q < 3; q++) { p[i * 3 + q] = P[s * 3 + q]; no[i * 4 + q] = Math.max(-127, Math.min(127, Math.round(N[s * 3 + q] * 127))); co[i * 4 + q] = Math.max(0, Math.min(65535, Math.round(C[s * 3 + q] * 65535))); } co[i * 4 + 3] = 65535; u[i * 2] = U[s * 2]; u[i * 2 + 1] = U[s * 2 + 1]; }
+  const p = new Float32Array(v * 3), no = new Int8Array(v * 4), co = new Uint16Array(v * 4), u = new Float32Array(v * 2); for (let i = 0; i < v; i++) { const s = src[i]; for (let q = 0, a = s * 3, d = i * 3, e = i * 4; q < 3; q++, a++, d++, e++) { p[d] = P[a]; const n = N[a] * 127, c = C[a] * 65535 + .5; no[e] = n < 0 ? n - .5 : n + .5; co[e] = c > 65535 ? 65535 : c; } co[i * 4 + 3] = 65535; u[i * 2] = U[s * 2]; u[i * 2 + 1] = U[s * 2 + 1]; }
   const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(p, 3)); g.setAttribute('normal', new T.BufferAttribute(no, 4, true)); g.setAttribute('color', new T.BufferAttribute(co, 4, true)); g.setAttribute('uv', new T.BufferAttribute(u, 2)); g.setIndex(new T.BufferAttribute(v < 65536 ? new Uint16Array(ix) : ix, 1)); g.computeBoundingSphere(); return g;
 }
+// 숫자를 바로 담는, 저절로 늘어나는 통. 보통 배열보다 훨씬 빨리 채워진다
+class Buf {
+  constructor(n = 768) { this.a = new Float32Array(n); this.length = 0; }
+  room(n) { const k = this.length; if ((this.length += n) > this.a.length) { const b = new Float32Array(Math.max(this.length, this.a.length * 2)); b.set(this.a); this.a = b; } return k; }
+  push(...v) { let k = this.room(v.length); const a = this.a; for (let i = 0; i < v.length; i++) a[k++] = v[i]; }
+  join(o) { const k = this.room(o.length); this.a.set(o.a.subarray(0, o.length), k); }
+  cut() { return this.a.slice(0, this.length); }
+}
 class Batch {
-  constructor() { this.p = []; this.n = []; this.c = []; this.u = []; }
+  constructor() { this.p = new Buf(); this.n = new Buf(); this.c = new Buf(); this.u = new Buf(512); }
   add(geo, color, m) {
-    const g = geo.index ? geo.toNonIndexed() : geo, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv;
-    const c = col(color), v = new T.Vector3(), nm = m && new T.Matrix3().getNormalMatrix(m);
-    for (let i = 0; i < P.count; i++) {
-      v.fromBufferAttribute(P, i); if (m) v.applyMatrix4(m); this.p.push(v.x, v.y, v.z);
-      v.fromBufferAttribute(N, i); if (m) v.applyMatrix3(nm).normalize(); this.n.push(v.x, v.y, v.z);
-      this.c.push(c.r, c.g, c.b); this.u.push(U ? U.getX(i) : 0, U ? U.getY(i) : 0);
+    const I = geo.index && geo.index.array, P = geo.attributes.position.array, N = geo.attributes.normal.array, U = geo.attributes.uv && geo.attributes.uv.array, n = I ? I.length : P.length / 3, k = this.p.room(n * 3), q = this.u.room(n * 2); this.n.room(n * 3); this.c.room(n * 3);
+    const p = this.p.a, o = this.n.a, d = this.c.a, w = this.u.a, c = col(color), e = m && m.elements, f = m && M3.getNormalMatrix(m).elements;
+    for (let i = 0; i < n; i++) {
+      const s = I ? I[i] : i, j = s * 3, t = k + i * 3, x = P[j], y = P[j + 1], z = P[j + 2], a = N[j], b = N[j + 1], g = N[j + 2];
+      if (m) {
+        p[t] = e[0] * x + e[4] * y + e[8] * z + e[12]; p[t + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; p[t + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        const X = f[0] * a + f[3] * b + f[6] * g, Y = f[1] * a + f[4] * b + f[7] * g, Z = f[2] * a + f[5] * b + f[8] * g, l = Math.sqrt(X * X + Y * Y + Z * Z) || 1; o[t] = X / l; o[t + 1] = Y / l; o[t + 2] = Z / l;
+      } else { p[t] = x; p[t + 1] = y; p[t + 2] = z; o[t] = a; o[t + 1] = b; o[t + 2] = g; }
+      d[t] = c.r; d[t + 1] = c.g; d[t + 2] = c.b; if (U) { w[q + i * 2] = U[s * 2]; w[q + i * 2 + 1] = U[s * 2 + 1]; }
     }
     return this;
   }
@@ -62,9 +75,10 @@ class Batch {
     this.quad(q(x0, y0, z1), q(x1, y0, z1), q(x1, y1, z1), q(x0, y1, z1), n(0, 0, 1), color); this.quad(q(x1, y0, z0), q(x0, y0, z0), q(x0, y1, z0), q(x1, y1, z0), n(0, 0, -1), color); this.quad(q(x1, y0, z1), q(x1, y0, z0), q(x1, y1, z0), q(x1, y1, z1), n(1, 0, 0), color); this.quad(q(x0, y0, z0), q(x0, y0, z1), q(x0, y1, z1), q(x0, y1, z0), n(-1, 0, 0), color); return this.quad(q(x0, y1, z1), q(x1, y1, z1), q(x1, y1, z0), q(x0, y1, z0), n(0, 1, 0), color);
   }
   tri(a, b, c, n, color, ua = [0, 0], ub = [0, 0], uc = [0, 0]) {
-    const k = col(color); this.p.push(...a, ...b, ...c);
-    for (let i = 0; i < 3; i++) { this.n.push(...n); this.c.push(k.r, k.g, k.b); }
-    this.u.push(...ua, ...ub, ...uc); return this;
+    const k = col(color), i = this.p.room(9), j = this.u.room(6); this.n.room(9); this.c.room(9); const p = this.p.a, o = this.n.a, d = this.c.a, u = this.u.a;
+    p[i] = a[0]; p[i + 1] = a[1]; p[i + 2] = a[2]; p[i + 3] = b[0]; p[i + 4] = b[1]; p[i + 5] = b[2]; p[i + 6] = c[0]; p[i + 7] = c[1]; p[i + 8] = c[2];
+    for (let q = i; q < i + 9; q += 3) { o[q] = n[0]; o[q + 1] = n[1]; o[q + 2] = n[2]; d[q] = k.r; d[q + 1] = k.g; d[q + 2] = k.b; }
+    u[j] = ua[0]; u[j + 1] = ua[1]; u[j + 2] = ub[0]; u[j + 3] = ub[1]; u[j + 4] = uc[0]; u[j + 5] = uc[1]; return this;
   }
   quad(a, b, c, d, n, color, ua, ub, uc, ud) { this.tri(a, b, c, n, color, ua, ub, uc); return this.tri(a, c, d, n, color, ua, uc, ud); }
   // 바닥에 눕힌 사각형 (노면 표시)
@@ -79,24 +93,25 @@ class Batch {
   }
   // 외벽 한 칸: 네 꼭짓점, 무늬판 자리, 색, 아래·위 밝기
   cell(a, b, c, d, n, u, t, s0, s1) {
-    for (const [q, x, y, s] of [[a, u[0], u[1], s0], [b, u[2], u[1], s0], [c, u[2], u[3], s1], [a, u[0], u[1], s0], [c, u[2], u[3], s1], [d, u[0], u[3], s1]]) { this.p.push(q[0], q[1], q[2]); this.n.push(n[0], n[1], n[2]); this.c.push(t[0] * s, t[1] * s, t[2] * s); this.u.push(x, y); }
+    let i = this.p.room(18), j = this.u.room(12); this.n.room(18); this.c.room(18); const p = this.p.a, o = this.n.a, e = this.c.a, w = this.u.a;
+    for (let k = 0; k < 6; k++, i += 3, j += 2) { const v = k < 3 ? k : k === 3 ? 0 : k - 2, q = v === 0 ? a : v === 1 ? b : v === 2 ? c : d, s = v < 2 ? s0 : s1; p[i] = q[0]; p[i + 1] = q[1]; p[i + 2] = q[2]; o[i] = n[0]; o[i + 1] = n[1]; o[i + 2] = n[2]; e[i] = t[0] * s; e[i + 1] = t[1] * s; e[i + 2] = t[2] * s; w[j] = v === 1 || v === 2 ? u[2] : u[0]; w[j + 1] = v < 2 ? u[1] : u[3]; }
   }
   // 구역별로 나눈다
   chunks() {
-    const m = new Map(), P = this.p;
-    for (let i = 0; i < P.length; i += 9) { const x = (P[i] + P[i + 3] + P[i + 6]) / 3, z = (P[i + 2] + P[i + 5] + P[i + 8]) / 3, k = Math.abs(x) > 470 || z < -650 || z > 700 ? 'far' + (z < -650 ? 'n' : z > 700 ? 's' : 'm') + (x < 0 ? 'w' : 'e') : Math.floor((z + 650) / 225) + (x < 0 ? 'a' : 'b'); let l = m.get(k); if (!l) m.set(k, l = []); l.push(i); }
-    return [...m].map(([k, l]) => { const g = pack(l, [this.p, this.n, this.c, this.u]); g.userData.far = String(k).startsWith('far'); return g; });
+    const m = new Map(), P = this.p.a, n = this.p.length;
+    for (let i = 0; i < n; i += 9) { const x = (P[i] + P[i + 3] + P[i + 6]) / 3, z = (P[i + 2] + P[i + 5] + P[i + 8]) / 3, k = Math.abs(x) > 470 || z < -650 || z > 700 ? 100 + (z < -650 ? 0 : z > 700 ? 2 : 4) + (x < 0 ? 0 : 1) : Math.floor((z + 650) / 225) * 2 + (x < 0 ? 0 : 1); let l = m.get(k); if (!l) m.set(k, l = []); l.push(i); }
+    return [...m].map(([k, l]) => { const g = pack(l, this); g.userData.far = k >= 100; return g; });
   }
   geometry() {
     const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(this.n, 3));
-    g.setAttribute('color', new T.Float32BufferAttribute(this.c, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(this.u, 2));
+    g.setAttribute('position', new T.BufferAttribute(this.p.cut(), 3)); g.setAttribute('normal', new T.BufferAttribute(this.n.cut(), 3));
+    g.setAttribute('color', new T.BufferAttribute(this.c.cut(), 3)); g.setAttribute('uv', new T.BufferAttribute(this.u.cut(), 2));
     return g;
   }
 }
 const canvas = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); return c; };
 const tex = (c, repeat) => { const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding; t.anisotropy = 8; if (repeat) t.wrapS = t.wrapT = T.RepeatWrapping; return t; };
-const FONT = '"IBM Plex Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif';
+const FONT = '"BRT Sign","Malgun Gothic","Apple SD Gothic Neo",sans-serif';
 const area = p => p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
 
 /* 다각형 기둥: 벽은 side, 윗면은 top 에 담는다 */
@@ -154,7 +169,7 @@ const HEADS = { // [신호, 색, 그림]
 };
 
 /* ---------- 도시 만들기 ---------- */
-function buildCity(scene) {
+async function buildCity(scene, step = () => { }) {
   const solid = new Batch(), marks = new Batch(), pave = new Batch(), road = new Batch(), lot = new Batch(), glass = new Batch(), glow = new Batch(), wall = new Batch(), roofs = new Batch(), lawn = new Batch(), bush = new Batch(), grime = new Batch(), pool = new Batch();
   const board = new SignSheet(2048, LOW ? 2048 : 4096), paint = new SignSheet(1024, 1024), parked = [], wires = [], taken = [];
   const uvDec = i => [(i % 4 + .02) / 4, 1 - ((i >> 2) + .98) / 4, (i % 4 + .98) / 4, 1 - ((i >> 2) + .02) / 4];
@@ -244,6 +259,7 @@ function buildCity(scene) {
   for (let i = 0; i < 44; i++) decal(3, pick([-1, 1]) * (pick(LANES) + rnd(-1, 1)), rnd(-600, 600), .78, .78, rnd(6), .016);
   for (const s of [-1, 1]) for (let z = -600; z < 610; z += 26) if (![-300, 300].some(n => Math.abs(z - n) < 26)) decal(4, s * 19.72, z, .42, .8, 0, .034);
 
+  await breath(); step(.1);
   /* 노면 표시 */
   const Y = .025, W = '#f1f1ec', BL = '#1689dd', YL = '#e3a516', PK = '#e79bb0', BR = '#93513f';
   const inX = z => [-300, 300].some(n => Math.abs(z - n) < 25.2) || Math.abs(z + 425) < 8;
@@ -343,7 +359,7 @@ function buildCity(scene) {
     for (const [z, k] of [[zc - 6.2, 'route'], [zc + 6.2, 'poster'], [r0 + 1.9, 'poster2'], [r1 - 1.9, 'route']]) { bx(W - .3, .55, z - .72, W - .2, 2.25, z + .72, DK); board.add({ k }, M4(X(W - .306), 1.4, z, face), 1.3, 1.56, 1); }
     // 냉난방 쉼터
     { const a = zc - 3.4, b = zc + 3.4, U = 1.4, V = W - .2; for (const z of [a, b]) { bx(U, .33, z - .02, V, 2.75, z + .02, '#a9c6d0', glass); bx(U, .3, z - .04, V, .4, z + .04, AL); bx(U, 2.72, z - .04, V, 2.82, z + .04, AL); } for (const [p, q] of [[a, zc - .75], [zc + .75, b]]) { bx(U - .02, .4, p, U + .02, 2.72, q, '#a9c6d0', glass); bx(U - .04, .3, p, U + .04, .4, q, AL); } bx(U - .06, 2.55, a, U + .06, 2.82, b, DK); for (const z of [a, zc - .75, zc + .75, b, (a + zc - .75) / 2, (b + zc + .75) / 2]) bx(U - .045, .3, z - .04, U + .045, 2.8, z + .04, AL); bx(U - .1, .42, zc + .72, U - .06, 2.48, zc + 2.1, '#a9c6d0', glass); bx(U, 2.82, a - .05, V, 2.88, b + .05, '#dfe3e2'); sg({ t: '냉난방 쉼터', bg: '#1c2226', fg: '#8ff0cd', plain: 1 }, U - .062, 2.685, zc, 1.5, .2, face, 1); bx(U + .3, 2.76, zc - 1.6, V - .4, 2.8, zc + 1.6, '#fff4dc', glow);  }
-    for (let z = r0 + 3; z < r1 - 2; z += 6) { const a = Math.min(X(.1), X(W)), b = Math.max(X(.1), X(W)); pool.flat(a, z - 4, b, z + 4, .33, '#fff1d8', 1); pool.u.splice(-12, 12, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1); }
+    for (let z = r0 + 3; z < r1 - 2; z += 6) { const a = Math.min(X(.1), X(W)), b = Math.max(X(.1), X(W)); pool.flat(a, z - 4, b, z + 4, .33, '#fff1d8', 1); (pool.u.length -= 12, pool.u.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1)); }
     // 등받이 의자
     const bench = z => { for (const u of [2.52, 2.66, 2.8]) bx(u, .72, z - .85, u + .11, .755, z + .85, WD); for (const y of [.92, 1.06]) bx(2.95, y, z - .85, 2.985, y + .1, z + .85, WD); for (const q of [-.8, 0, .8]) { bx(2.55, .3, z + q - .025, 2.6, .72, z + q + .025, DK); bx(2.93, .3, z + q - .025, 2.98, 1.16, z + q + .025, DK); bx(2.52, .69, z + q - .025, 2.98, .72, z + q + .025, DK); bx(2.54, .93, z + q - .025, 2.96, .96, z + q + .025, DK); } };
     st.benches = [zc - 2.1, zc + 2.1, zc - 9, zc + 9]; st.benches.forEach(bench);
@@ -354,6 +370,7 @@ function buildCity(scene) {
     for (const q of [-13, 13]) { solid.add(new T.CylinderBufferGeometry(.2, .18, .75, 12), '#6d767b', M4(X(2.75), .68, zc + q)); bx(2.5, .3, zc + q + .6, 3.0, .7, zc + q + 2, '#8d8f8a'); lawn.box(Math.min(X(2.54), X(2.96)), .68, zc + q + .64, Math.max(X(2.54), X(2.96)), .95, zc + q + 1.96, '#7f9a4f'); }
   }
 
+  await breath(); step(.2);
   /* 신호등: 같은 불은 한 덩어리로 합쳐 그린다 */
   const lensGeo = new T.PlaneBufferGeometry(1, 1), lensB = new Map(), lens = (mat, m, x, y, z, ry, w, h) => { if (!lensB.has(mat)) lensB.set(mat, new Batch()); const v = new T.Vector3(x, y, z).applyMatrix4(m); lensB.get(mat).add(lensGeo, '#ffffff', M4(v.x, v.y, v.z, ry, w, h, 1)); };
   const head = (kind, node, x, y, z, ry, size = .52) => {
@@ -428,6 +445,7 @@ function buildCity(scene) {
   for (let i = 0; i < 80; i++) trees.push([rnd(-260, -46), rnd(259, 278), rnd(.8, 1.25), 0]); // 백제대로 북쪽 숲
   for (let i = 0; i < 10; i++) trees.push([rnd(33, 44), rnd(-400, -375), rnd(.9, 1.2), 0]);
 
+  await breath(); step(.3);
   /* 조감도에서 자리를 뽑고, 거리뷰로 본 겉모습을 입힌 건물들 */
   const mark = p => { const X = p.map(q => q[0]), Z = p.map(q => q[1]); taken.push([Math.min(...X) - 2, Math.min(...Z) - 2, Math.max(...X) + 2, Math.max(...Z) + 2]); };
   const land = (p, h, st, roof, o) => { bld(p, h, st, roof, o); mark(p); };
@@ -466,6 +484,7 @@ function buildCity(scene) {
     for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) { const P = [[i, j + 1], [i + 1, j + 1], [i + 1, j], [i, j]].map(([a, b]) => [X(a), H(a, b), Zz(b)]); const n = new T.Vector3().subVectors(new T.Vector3(...P[1]), new T.Vector3(...P[0])).cross(new T.Vector3().subVectors(new T.Vector3(...P[2]), new T.Vector3(...P[0]))).normalize(); solid.quad(...P, [n.x, n.y, n.z], (i >> 2) % 3 === 0 ? '#cfcdc8' : '#e6e4df'); }
     tower(rect(-248, 164, -144, 224), 16, ST.blue, '#c5c2bb', { front: false, bare: 1 }); taken.push([-270, 145, -122, 258]); lot.flat(-270, 240, -34, 257, .22, '#cbc5b9', 5); }
 
+  await breath(); step(.4);
   /* 길가 상가: 폭과 층수가 다른 건물이 이어진다 */
   const free = (x0, z0, x1, z1) => !taken.some(t => x0 < t[2] && x1 > t[0] && z0 < t[3] && z1 > t[1]) && !(x1 > -124 && x0 < 0 && z1 > -290 && z0 < -108) && !(x1 > -62 && x0 < 0 && z0 < -410);
   const roofC = ['#4f8a6d', '#5b927a', '#4f8a6d', '#8d8f89', '#8d8f89', '#9b968c', '#7d7a75', '#6f8f80'], low = [ST.tile, ST.tile, ST.granite, ST.beige, ST.brick, ST.panel, ST.green, ST.stucco, ST.stucco, ST.villa], tall = [ST.granite, ST.blue, ST.tile, ST.green, ST.panel];
@@ -477,6 +496,7 @@ function buildCity(scene) {
       const f = pick([2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 7, 9, 12]), big = f > 6; bld(rect(X0, z, X0 + d, z + w), 4.35 + (f - 1) * 3.35 + 1, pick(big ? tall : low), pick(roofC)); z += w + (rnd() < .7 ? rnd(.15, .5) : rnd(1.2, 2.6));
     }
   }
+  await breath(); step(.5);
   /* 뒤쪽 주택가 */
   const houseR = ['#8d8f89', '#a39d92', '#5b927a', '#5d86a3', '#7d5b4b', '#8b5f4f', '#6d6a66', '#b9b7af'];
   const utility = (x, z, prev) => { solid.add(new T.CylinderBufferGeometry(.12, .17, 9.4, 7), '#918f88', M4(x, 4.8, z)); solid.box(x - .05, 8.7, z - .9, x + .05, 8.82, z + .9, '#6f7274'); if (rnd() < .35) solid.add(new T.CylinderBufferGeometry(.3, .3, .85, 9), '#8b9296', M4(x + .45, 7.6, z)); if (prev) for (const [dz, y] of [[-.8, 8.9], [0, 8.95], [.8, 8.9], [.1, 7.2], [.15, 6.9]]) { let p = null; for (let i = 0; i <= 6; i++) { const t = i / 6, q = [prev + (x - prev) * t, y - Math.sin(t * Math.PI) * .7, z + dz]; if (p) wires.push(...p, ...q); p = q; } } };
@@ -504,6 +524,7 @@ function buildCity(scene) {
   for (let c = 0; c < 17; c++) { const a = c / 17 * Math.PI * 2 + rnd(.2), R = rnd(620, 960), X = Math.cos(a) * R, Z = Math.sin(a) * R * 1.15, ry = rnd(-.5, .5), h = rnd(38, 62), l = rnd(.8, .98), t = [l, l * rnd(.95, 1), l * rnd(.88, .98)]; for (let i = 0; i < 6; i++) { const x = X + (i % 3 - 1) * 62, z = Z + ((i / 3 | 0) - .5) * 58; if (Math.abs(x) < 90 || (Math.abs(x) < 400 && Math.abs(z) < 1000)) continue; slabApt(x, z, rnd(36, 52), 12, h * rnd(.85, 1), ry, t); } }
   { const R = 64; for (const [rad, hh, c, sd] of [[1150, 120, '#6f7f6a', .1], [1420, 210, '#7d8c82', .63]]) { let p = null; for (let i = 0; i <= R; i++) { const a = i / R * Math.PI * 2, y = 14 + Math.pow(Noise.at(i / R * 2, sd), 1.7) * hh * 2 + Noise.at(i / R * 9, sd) * hh * .22, q = [Math.cos(a) * rad, y, Math.sin(a) * rad]; if (p) solid.quad([p[0] * .86, -30, p[2] * .86], [q[0] * .86, -30, q[2] * .86], q, p, [-Math.cos(a) * .7, .7, -Math.sin(a) * .7], c); p = q; } } }
 
+  await breath(); step(.6);
   /* 재질과 메시: 재질별로 묶고 구역별로 나눠, 화면 밖 구역은 그리지 않는다 */
   const tx = groundTextures(), S = o => LOW ? new T.MeshLambertMaterial({ vertexColors: true, map: o.map || null, transparent: !!o.transparent, depthWrite: o.depthWrite !== false, polygonOffset: !!o.polygonOffset, polygonOffsetFactor: o.polygonOffsetFactor || 0, polygonOffsetUnits: o.polygonOffsetUnits || 0 }) : new T.MeshStandardMaterial({ vertexColors: true, roughness: .86, metalness: 0, envMapIntensity: .55, ...o });
   const off = n => ({ polygonOffset: true, polygonOffsetFactor: n, polygonOffsetUnits: n });
@@ -513,25 +534,26 @@ function buildCity(scene) {
   put(road, weather(S({ map: tx.asphalt, normalMap: tx.asphaltN, roughness: .92 }), .19, .42), { whole: 1 }); put(pave, weather(S({ map: tx.brick, normalMap: tx.brickN }), .13, .38), { whole: 1 });
   put(lot, weather(S({ map: tx.plain, ...off(-2) }), .17, .7)); put(lawn, weather(S({ map: tx.grass, ...off(-3) }), .16, .6), { cast: 1 }); put(earth, S({ map: tx.grass }), { whole: 1 }); put(bush, S({ map: tx.leafwall }), { cast: 1 });
   put(grime, new T.MeshLambertMaterial({ map: tx.decal, transparent: true, depthWrite: false, vertexColors: true, ...off(-4) }), { order: 1 });
-  for (let i = 0; i < marks.p.length / 3; i++) { marks.u[i * 2] = marks.p[i * 3] / 2.7; marks.u[i * 2 + 1] = marks.p[i * 3 + 2] / 2.7; }
+  for (let i = 0; i < marks.p.length / 3; i++) { marks.u.a[i * 2] = marks.p.a[i * 3] / 2.7; marks.u.a[i * 2 + 1] = marks.p.a[i * 3 + 2] / 2.7; }
   put(marks, S({ map: tx.worn, transparent: true, depthWrite: false, roughness: .7, ...off(-6) }), { order: 2 });
   const pt = paint.build(); put(pt.a, new T.MeshLambertMaterial({ map: pt.map, transparent: true, depthWrite: false, ...off(-8) }), { order: 3, whole: 1 });
   const glowMat = new T.MeshBasicMaterial({ vertexColors: true }); put(glow, glowMat, { recv: false });
   const glassMat = LOW ? new T.MeshPhongMaterial({ vertexColors: true, transparent: true, opacity: .28, shininess: 90, specular: 0x99aabb, depthWrite: false }) : new T.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: .32, roughness: .05, metalness: .5, depthWrite: false }); put(glass, glassMat, { order: 5, recv: false });
-  const sg = board.build(), signMat = new T.MeshLambertMaterial({ map: sg.map, emissive: 0xffffff, emissiveMap: sg.map, emissiveIntensity: .1, alphaTest: .4 }); put(sg.a, signMat); put(sg.b, new T.MeshBasicMaterial({ map: sg.map }), { whole: 1, recv: false });
+  await breath(); step(.75); const sg = board.build(), signMat = new T.MeshLambertMaterial({ map: sg.map, emissive: 0xffffff, emissiveMap: sg.map, emissiveIntensity: .1, alphaTest: .4 }); put(sg.a, signMat); put(sg.b, new T.MeshBasicMaterial({ map: sg.map }), { whole: 1, recv: false });
   { // 신호 불빛: 그림을 한 장에 모으고, 켜짐은 값 하나로 바꾼다
     const all = new Batch(), id = [], kinds = [], c = canvas(512, 512, () => { }), g = c.getContext('2d');
-    for (const [m, b] of lensB) { if (m.isMaterial) { const e = new T.Mesh(b.geometry(), m); e.matrixAutoUpdate = false; scene.add(e); continue; } const k = m.kind + m.sig.c; let j = kinds.indexOf(k); if (j < 0) { j = kinds.push(k) - 1; g.drawImage(lensTexture(m.kind, m.sig.c).image, j % 4 * 128, (j >> 2) * 128); } for (let i = 0; i < b.p.length / 3; i++) { id.push(m.i); all.u.push((j % 4 + .02 + b.u[i * 2] * .96) / 4, 1 - ((j >> 2) + .98 - b.u[i * 2 + 1] * .96) / 4); } all.p = all.p.concat(b.p); all.n = all.n.concat(b.n); all.c = all.c.concat(b.c); }
+    for (const [m, b] of lensB) { if (m.isMaterial) { const e = new T.Mesh(b.geometry(), m); e.matrixAutoUpdate = false; scene.add(e); continue; } const k = m.kind + m.sig.c; let j = kinds.indexOf(k); if (j < 0) { j = kinds.push(k) - 1; g.drawImage(lensTexture(m.kind, m.sig.c).image, j % 4 * 128, (j >> 2) * 128); } for (let i = 0; i < b.p.length / 3; i++) { id.push(m.i); all.u.push((j % 4 + .02 + b.u.a[i * 2] * .96) / 4, 1 - ((j >> 2) + .98 - b.u.a[i * 2 + 1] * .96) / 4); } all.p.join(b.p); all.n.join(b.n); all.c.join(b.c); }
     const q = all.geometry(), mt = new T.MeshBasicMaterial({ map: tex(c), fog: false, toneMapped: false }); q.setAttribute('sid', new T.Float32BufferAttribute(id, 1)); mt.onBeforeCompile = s => { s.uniforms.lon = LENS_ON; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float sid;uniform float lon[64];varying float vOn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOn=lon[int(sid+.5)];'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vOn;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb*=vOn;'); };
     const e = new T.Mesh(q, mt); e.matrixAutoUpdate = false; scene.add(e);
   }
   { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(wires, 3)); const e = new T.LineSegments(g, new T.LineBasicMaterial({ color: 0x1b1c1e, transparent: true, opacity: .62 })); e.matrixAutoUpdate = false; scene.add(e); }
 
+  await breath(); step(.95);
   /* 나무: 가까우면 잎을 촘촘히, 멀면 적은 카드로 */
   const tb = new Batch(), tf = new Batch(); tb.add(new T.CylinderBufferGeometry(.1, .19, 3.4, 7), '#5a524b', M4(0, 1.7, 0)); for (let i = 0; i < 6; i++) { const g = new T.CylinderBufferGeometry(.025, .075, 2.1, 5); g.translate(0, 1.05, 0); g.rotateZ(.42 + (i % 3) * .14); tb.add(g, '#514a43', M4(0, 2.3 + (i % 3) * .45, 0, i * 1.05)); } tf.add(new T.CylinderBufferGeometry(.08, .2, 3.8, 4), '#5a524b', M4(0, 1.9, 0));
   const up = new T.Vector3(), pq = new T.Quaternion(), crown = (n, s0, s1) => { const lb = new Batch(); for (let i = 0; i < n; i++) { const h = 1 - 2 * (i + .5) / n, a = i * 2.399963, k = Math.sqrt(1 - h * h), R = i % 3 ? 1.55 : .8, x = Math.cos(a) * k * R, y = 4.5 + h * 1.95, z = Math.sin(a) * k * R, sz = rnd(s0, s1) / 2; pq.setFromEuler(new T.Euler(rnd(-1.1, 1.1), rnd(6.28), rnd(6.28))); const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(q => { up.set(q[0] * sz, q[1] * sz, 0).applyQuaternion(pq); return [x + up.x, y + up.y, z + up.z]; }); up.set(x, (y - 2.6) * 1.1, z).normalize(); const u = i % 2 * .5; lb.quad(...c, [up.x, up.y, up.z], h > .35 ? '#ffffff' : h > -.3 ? '#dfe4d2' : '#b3baa4', [u, 0], [u + .5, 0], [u + .5, 1], [u, 1]); } return lb; };
   const leaf = tex(ART.leaf);
-  const barky = (m, back) => { m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'if(vUv.x>-.5){vec4 lf=mapTexelToLinear(texture2D(map,vUv));diffuseColor*=lf;}'); if (back) s.fragmentShader = s.fragmentShader.replace(/\( gl_FrontFacing \)/g, '( true )').replace('#include <emissivemap_fragment>', 'if(vUv.x>-.5)totalEmissiveRadiance*=diffuseColor.rgb;else totalEmissiveRadiance*=0.;'); }; m.customProgramCacheKey = () => 'bark' + (back || 0); return m; }, leafMat = barky(new T.MeshLambertMaterial({ vertexColors: true, map: leaf, alphaTest: .42, side: T.DoubleSide, emissive: 0xffffff, emissiveIntensity: .3 }), 1), depthMat = barky(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: leaf, alphaTest: .42 })), flocks = [], whole = (t, c) => { t.u.fill(-1); for (const k of 'pncu') for (const v of c[k]) t[k].push(v); return t.geometry(); }, ng = whole(tb, crown(LOW ? 20 : 36, 1.7, 2.4)), fg = whole(tf, crown(LOW ? 8 : 12, 2.7, 3.4)), tc = new T.Color();
+  const barky = (m, back) => { m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'if(vUv.x>-.5){vec4 lf=mapTexelToLinear(texture2D(map,vUv));diffuseColor*=lf;}'); if (back) s.fragmentShader = s.fragmentShader.replace(/\( gl_FrontFacing \)/g, '( true )').replace('#include <emissivemap_fragment>', 'if(vUv.x>-.5)totalEmissiveRadiance*=diffuseColor.rgb;else totalEmissiveRadiance*=0.;'); }; m.customProgramCacheKey = () => 'bark' + (back || 0); return m; }, leafMat = barky(new T.MeshLambertMaterial({ vertexColors: true, map: leaf, alphaTest: .42, side: T.DoubleSide, emissive: 0xffffff, emissiveIntensity: .3 }), 1), depthMat = barky(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: leaf, alphaTest: .42 })), flocks = [], whole = (t, c) => { t.u.a.fill(-1); for (const k of 'pncu') t[k].join(c[k]); return t.geometry(); }, ng = whole(tb, crown(LOW ? 20 : 36, 1.7, 2.4)), fg = whole(tf, crown(LOW ? 8 : 12, 2.7, 3.4)), tc = new T.Color();
   /* 나무와 세워 둔 차: 카메라에서 떨어진 거리에 따라 그때그때 나눠 담는다.
      가까운 것만 자세하게, 그림자는 그림자가 보이는 거리 안의 것만, 등 뒤의 것은 아예 그리지 않는다 */
   const flock = (at, n, ng, fg, mat, dep, lim, end) => { // at(i) → [행렬, 색, x, z]

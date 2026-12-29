@@ -103,7 +103,7 @@ const Traffic = {
     this.cars = cars; const c = new T.Color(), mat = paintable(carMat().clone(), 1), dep = posedDepth();
     cars.forEach((v, i) => { v.i = i; v.id = Pose.slot(); c.set(pick(paint)).convertSRGBToLinear(); Pose.set(v.id, 2, c.r, c.g, c.b, 1); });
     this.sw = [0, 1].map(k => [0, 1, 1].map((q, i) => { const m = swarm(carGeo(k, q), mat, dep, cars.length); m.receiveShadow = !q; m.castShadow = i < 2; scene.add(m); return m; }));
-    for (let i = 0; i < 1500; i++) { Signal.t += .1; this.step(.1); } // 자연스러운 상태에서 시작
+    for (let i = 0; i < 400; i++) { Signal.t += .3; this.step(.3); } // 자연스러운 상태에서 시작
   },
   step(dt) {
     for (const L of this.lanes) {

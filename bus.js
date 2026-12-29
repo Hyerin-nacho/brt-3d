@@ -106,7 +106,7 @@ class BusBatch extends Batch {
   constructor() { super(); this.x = []; this.s = [0, 0, 0, 0]; }
   tag(k = 0, a = 0, b = 0, e = 0) { this.s = [k, a, b, e]; return this; }
   glow(e) { this.s[3] = e; return this; }
-  fit(n0, p) { const [u0, v0, u1, v1] = BusArt.P[p || 'white']; for (let i = n0; i < this.u.length; i += 2) { if (p) { this.u[i] = u0 + (u1 - u0) * this.u[i]; this.u[i + 1] = v0 + (v1 - v0) * this.u[i + 1]; } else { this.u[i] = (u0 + u1) / 2; this.u[i + 1] = (v0 + v1) / 2; } } while (this.x.length < this.p.length / 3 * 4) this.x.push(...this.s); return this; }
+  fit(n0, p) { const [u0, v0, u1, v1] = BusArt.P[p || 'white'], a = this.u.a; for (let i = n0; i < this.u.length; i += 2) { if (p) { a[i] = u0 + (u1 - u0) * a[i]; a[i + 1] = v0 + (v1 - v0) * a[i + 1]; } else { a[i] = (u0 + u1) / 2; a[i + 1] = (v0 + v1) / 2; } } while (this.x.length < this.p.length / 3 * 4) this.x.push(...this.s); return this; }
   add(g, c, m, p) { const n = this.u.length; super.add(g, c, m); return this.fit(n, p); }
   box(x0, y0, z0, x1, y1, z1, c, m, p) { const g = new T.BoxBufferGeometry(x1 - x0, y1 - y0, z1 - z0); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); return this.add(g, c, m, p); }
   face(a, b, c, d, n, col, p) { const k = this.u.length; super.quad(a, b, c, d, n, col, [0, 0], [1, 0], [1, 1], [0, 1]); return this.fit(k, p); }

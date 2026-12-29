@@ -1,8 +1,8 @@
-/* 브루미: 옆에서 같이 걷고, 버스와 승용차에도 같이 타서 미션을 돕는 길동무.
+/* 브루미: 걸을 때는 다음 갈 곳에 먼저 가서 기다리고, 버스와 승용차에는 같이 타서 미션을 돕는 길동무.
    팀이 만든 brt.glb 에서 여기서 쓰는 동작 14개를 뽑아 가볍게 담은 a/brumi.json 을 읽는다. */
 'use strict';
 const Brumi = {
-  m: null, x: 0, y: 0, z: 0, ry: 0, sc: 1, v: 0, on: false, line: '', cue: '', once: 0, follow: false,
+  m: null, x: 0, y: 0, z: 0, ry: 0, sc: 1, v: 0, on: false, line: '', cue: '', once: 0, ready: 0,
   init(scene, D) {
     if (ART.solid) { let p = 0; for (const v of ART.solid.d.split(' ')) this.solid.add(p += parseInt(v, 36)); }
     if (!D) return; const raw = atob(D.data), B = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) B[i] = raw.charCodeAt(i); D.data = null;
@@ -71,39 +71,55 @@ const Brumi = {
   hush() { this.line = ''; this.id = ''; if (this.cur === 'StopSign') this.play('Idle'); },
   put(x, y, z, ry, sc) { this.x = x; this.y = y; this.z = z; this.ry = ry; this.sc = sc; },
   turn(to, dt, k = 8) { let d = to - this.ry; d = Math.atan2(Math.sin(d), Math.cos(d)); this.ry += d * Math.min(1, dt * k); },
-  /* 옆에서 걷기: 화면에 보이는 앞 옆자리를 찾아, 길 안내하듯 나를 보면서 뒷걸음으로 간다 */
-  dir: 1, side: -1, spot: null, up: 0, look: 0, hd: 0, solid: new Set(), crowd: [],
+  /* 걷는 체험: 따라다니지 않는다. 설명을 마치면 다음 자리로 물러가, 나를 보고 서서 기다린다 */
+  dir: 1, hd: 0, solid: new Set(), crowd: [], run: null, leg: -1, to: null, hold: 0, ct: 0, from0: [0, 0],
+  // 단계마다 물러가 설 곳. 여러 점이면 차례로 지난다 (횡단보도를 벗어나지 않게)
+  WAY: { 0: [[-22.4, -323.8]], 1: [[-21.2, -321.4], [-7, -321.4], [-6.5, -324.4]], 2: [[-5.5, -327.6], [-5.5, -331.2]], 5: [[-5.3, 332], [-5.5, 328], [-6.4, 325.2]], 6: [[-7, 321.4], [-21.2, 321.4], [-22.6, 324]] },
   // a/solid.json: 인도와 횡단보도에서 기둥, 볼라드, 난간이 차지하는 25cm 칸. 거리를 바꾸면 다시 만들어야 한다
   hit(x, z, r) { const n = Math.ceil(r * 4), a = x * 4 + 120, b = z * 4 + 1760, X = Math.floor(a), Z = Math.floor(b), q = (r * 4 + .5) ** 2; for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) if ((X + i + .5 - a) ** 2 + (Z + j + .5 - b) ** 2 < q && this.solid.has((Z + j) * 240 + X + i)) return true; return false; },
   busy(x, z, r) { for (const o of this.crowd) if ((o.x - x) ** 2 + (o.z - z) ** 2 < r * r) return true; return false; },
+  can(x, z, r = .42, g = .85) { const q = zone(x, z); return (q.k === 'walk' || q.k === 'cross') && !this.hit(x, z, r) && !this.busy(x, z, g); },
+  seen(x, z) { const dx = x - me.x, dz = z - me.z, d = Math.hypot(dx, dz) || 1, a = Math.atan(Math.tan(cam.fov * Math.PI / 360) * cam.aspect) + .12; return (-dx * Math.sin(me.yaw) - dz * Math.cos(me.yaw)) / d > Math.cos(a); },
+  // 처음 만나는 자리: 화면 안에 몸이 다 들어오는 앞 옆자리
+  meet() {
+    const s = Math.sin(me.yaw), c = Math.cos(me.yaw), wide = Math.tan(cam.fov * Math.PI / 360) * cam.aspect, L = f => clamp((f - .25) * wide - .72, .3, 1.5), l = []; for (const f of [3.4, 2.9, 3.9]) for (const w of [-1, 1]) l.push([f, w * L(f)]); l.push([3.4, 0], [0, -1.7], [0, 1.7], [-2, 0]);
+    const at = ([f, r]) => [me.x - s * f + c * r, me.z - c * f - s * r], p = at(l.find(q => { const [x, z] = at(q); return zone(x, z).k === 'walk' && this.can(x, z); }) || [3.4, L(3.4)]); this.put(p[0], zone(...p).y || 0, p[1], Math.atan2(me.x - p[0], me.z - p[1]), .84); this.v = 0; this.to = null;
+  },
+  // 물러갈 곳에 사람이 서 있으면 바로 옆 빈자리로
+  spot([x, z]) { for (const [a, b] of [[0, 0], [0, .7], [0, -.7], [.6, 0], [-.6, 0], [0, 1.4], [0, -1.4], [0, 2.2], [0, -2.2]]) { const q = zone(x + a, z + b); if (q.k === 'walk' && this.can(x + a, z + b)) return [x + a, z + b]; } return [x, z]; },
+  leave(k) { const l = this.WAY[k]; this.leg = k; this.to = [...l.slice(0, -1), this.spot(l[l.length - 1])]; this.from0 = [this.x, this.z]; },
   walk(dt) {
-    const s = Math.sin(me.yaw), c = Math.cos(me.yaw), wide = Math.tan(cam.fov * Math.PI / 360) * cam.aspect, at = ([f, r]) => [me.x - s * f + c * r, me.z - c * f - s * r], here = zone(me.x, me.z), new0 = Math.hypot(this.x - me.x, this.z - me.z) > 11 || this.sc !== .84;
-    // 설 자리 고르기: 화면 안에 몸이 다 들어오는 앞 옆자리가 먼저고, 마땅치 않으면 화면 밖 옆이나 뒤에 선다
-    if (new0 || !this.spot || (this.look -= dt) < 0) {
-      this.look = .15; this.crowd = People.list.filter(o => !o.gone && !o.rider && o.x !== undefined && Math.abs(o.x - me.x) < 6 && Math.abs(o.z - me.z) < 6);
-      const L = f => clamp((f - .25) * wide - .58, .3, 1.5), w = this.side, l = []; for (const f of [3.4, 2.9]) l.push([f, w * L(f)], [f, -w * L(f)]); l.push([3.4, w * L(3.4) * .5], [3.9, w * L(3.9)], [3.9, -w * L(3.9)], [0, w * 1.7], [0, -w * 1.7], [-1, w * 1.4], [-1, -w * 1.4], [-1.7, 0], [-2.4, 0]);
-      const ok = p => { const [x, z] = at(p), q = zone(x, z); if (!(q.k === 'walk' || q.k === 'cross' && (here.k === 'cross' || Signal.get(q.n, q.mv).c === 'g')) || this.hit(x, z, .42) || this.busy(x, z, .85)) return false; for (const k of [.35, .55, .75]) { const X = me.x + (x - me.x) * k, Z = me.z + (z - me.z) * k; if (this.busy(X, Z, .42) || this.hit(X, Z, .12)) return false; } return true; };
-      const i = l.findIndex(ok), old = this.spot, j = old ? l.findIndex(p => p[0] === old[0] && Math.abs(p[1] - old[1]) < .3) : -1, keep = old && ok(old); if (!keep || i >= 0 && (j < 0 || i < j) && (this.up += .15) > .5) { this.up = 0; this.spot = i < 0 ? [-2.4, 0] : l[i]; if (this.spot[1]) this.side = Math.sign(this.spot[1]); } else if (i === j) this.up = 0;
+    const r = G.run, i = r ? r.i : 0, far = Math.hypot(this.x - me.x, this.z - me.z), run = key.shift && me.moving;
+    if ((this.ct -= dt) < 0) { this.ct = .15; this.crowd = People.list.filter(o => !o.gone && !o.rider && o.x !== undefined && Math.abs(o.x - this.x) < 6 && Math.abs(o.z - this.z) < 6); }
+    if (this.run !== r) { this.run = r; this.leg = -1; this.to = null; this.hold = 6.2; this.crowd = People.list.filter(o => !o.gone && !o.rider && o.x !== undefined && Math.abs(o.x - me.x) < 6 && Math.abs(o.z - me.z) < 6); this.meet(); }
+    else if (i === 5 && this.leg < 5 && this.leg !== 4) { this.leg = 4; this.hold = 3; this.crowd = People.list.filter(o => !o.gone && !o.rider && o.x !== undefined && Math.abs(o.x - me.x) < 6 && Math.abs(o.z - me.z) < 6); this.meet(); }
+    // 다음 자리로 갈 때인가: 설명이 끝났거나 내가 먼저 지나갔을 때, 횡단보도는 초록불일 때만
+    const k = this.leg + 1, next = this.WAY[k], cross = k === 1 ? 'N' : k === 6 ? 'S' : ''; this.hold -= dt;
+    if (!this.to && next && (k === 6 ? r && r.near : k <= i)) { const e = next[next.length - 1], late = Math.hypot(me.x - e[0], me.z - e[1]) < Math.hypot(this.x - e[0], this.z - e[1]) - .5, s = cross && Signal.get(cross, 'pedNS'); if (cross ? s.c === 'g' && s.left > 5 && (this.ready += dt) > .5 : this.hold < 0 || late && this.hold < 4.5) { this.leave(k); this.ready = 0; this.hold = cross ? 0 : 2.4; } }
+    // 한참 뒤처졌는데 화면에 안 보이면 다음 자리에서 기다린다
+    const w = k <= i && next ? next : this.to, z = w && w[w.length - 1]; if (z && far > 9 && !this.seen(this.x, this.z) && (!this.seen(...z) || far > 16) && Math.hypot(z[0] - me.x, z[1] - me.z) > 2) { if (w === next) this.leg = k; const [a, b] = this.spot(z); this.put(a, zone(a, b).y || 0, b, Math.atan2(me.x - a, me.z - b), .84); this.to = null; this.v = 0; this.hold = 2.4; }
+    let tx = this.x, tz = this.z, left = 0; if (this.to) { const l = this.to; [tx, tz] = l[0]; left = Math.hypot(tx - this.x, tz - this.z); if (left < (l.length > 1 ? .5 : .12)) { l.shift(); if (!l.length) this.to = null; left = 0; } else for (let q = 1; q < l.length; q++) left += Math.hypot(l[q][0] - l[q - 1][0], l[q][1] - l[q - 1][1]); }
+    // 내가 바짝 다가오면 반걸음 비켜 준다
+    if (!this.to && (far < .95 || this.busy(this.x, this.z, .5))) { const h = far < .95 ? Math.atan2(this.x - me.x, this.z - me.z) : this.ry + Math.PI; for (const o of [0, .7, -.7, 1.4, -1.4, 2.2, -2.2]) { const X = this.x + Math.sin(h + o) * .5, Z = this.z + Math.cos(h + o) * .5; if (zone(X, Z).k === 'walk' && this.can(X, Z, .36, .55) && Math.hypot(X - me.x, Z - me.z) > far) { tx = X; tz = Z; left = .5; break; } } }
+    const dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz), last = !this.to || this.to.length < 2, E = this.to && this.to[this.to.length - 1], late2 = E && Math.hypot(me.x - E[0], me.z - E[1]) < left + 1.5, h0 = Math.atan2(dx, dz), pace = left > .02 ? Math.min(run ? 5.6 : late2 ? 4.8 : 3.2, last ? d * 3 + .35 : 9) : 0; this.v += (pace - this.v) * Math.min(1, dt * 7);
+    if (d > .01) {
+      const step = Math.min(d, .5), st = Math.min(d, this.v * dt); let h = h0; for (const o of [0, .45, -.45, .9, -.9, 1.4, -1.4]) { const X = this.x + Math.sin(h0 + o) * step, Z = this.z + Math.cos(h0 + o) * step, q = zone(X, Z).k; if ((q === 'walk' || q === 'cross') && !this.hit(X, Z, .3) && !this.busy(X, Z, .6) && Math.hypot(X - me.x, Z - me.z) > Math.min(1, far)) { h = h0 + o; break; } }
+      const e = Math.atan2(Math.sin(h - this.hd), Math.cos(h - this.hd)); this.hd += this.v < .4 || d < .5 ? e : e * Math.min(1, dt * 10); this.x += Math.sin(this.hd) * st; this.z += Math.cos(this.hd) * st;
     }
-    const [tx, tz] = at(this.spot); if (new0) { this.put(tx, zone(tx, tz).y || 0, tz, Math.atan2(me.x - tx, me.z - tz), .84); this.v = 0; return; }
-    const far = Math.hypot(this.x - me.x, this.z - me.z), dx = tx - this.x, dz = tz - this.z, d = Math.hypot(dx, dz), tight = far < 1.1 || this.busy(this.x, this.z, .5) || this.hit(this.x, this.z, .25);
-    this.go = d > .25 && (me.moving || this.go && d > .3 || far > 4.8 || tight); const want = this.go ? Math.min(8.5, d * 3 + (me.moving ? 3.6 : .4)) : 0; this.v += (want - this.v) * Math.min(1, dt * 9); const st = Math.min(d, this.v * dt);
-    // 기둥과 사람, 나를 비켜 돌아간다
-    const h0 = Math.atan2(dx, dz), step = Math.min(d, .5); let h = h0; for (const o of [0, .45, -.45, .9, -.9, 1.4, -1.4]) { const X = this.x + Math.sin(h0 + o) * step, Z = this.z + Math.cos(h0 + o) * step; if (!this.hit(X, Z, .3) && !this.busy(X, Z, .6) && Math.hypot(X - me.x, Z - me.z) > Math.min(1, far)) { h = h0 + o; break; } }
-    const e = Math.atan2(Math.sin(h - this.hd), Math.cos(h - this.hd)); this.hd += this.v < .4 || d < .5 ? e : e * Math.min(1, dt * 12); if (d > .01) { this.x += Math.sin(this.hd) * st; this.z += Math.cos(this.hd) * st; }
-    this.y += ((zone(this.x, this.z).y || 0) - this.y) * Math.min(1, dt * 12); const my = Math.atan2(me.x - this.x, me.z - this.z); if (this.bus && this.v > .5) this.turn(h + clamp(Math.atan2(Math.sin(my - h), Math.cos(my - h)), -1.1, 1.1), dt); else this.turn(my, dt, 7);
+    // 처음 몇 걸음은 나를 보며 뒷걸음으로, 그다음엔 앞을 보고 걷는다. 도착하면 다시 나를 본다
+    this.y += ((zone(this.x, this.z).y || 0) - this.y) * Math.min(1, dt * 12); const my = Math.atan2(me.x - this.x, me.z - this.z), gone = Math.hypot(this.x - this.from0[0], this.z - this.from0[1]), ahead = this.v > .5 && this.to && (gone > 1.3 || Math.cos(my - this.hd) > 0) && left > .9; this.turn(ahead ? this.hd : my, dt, ahead ? 6 : 7);
     const c2 = Math.cos(this.hd - this.ry); if (Math.abs(c2) > .3) this.dir = c2 < 0 ? -1 : 1;
   },
   // 차 안 자리: g 안의 좌표를 그대로 따라간다
   seat(g, x, y, z, e, sc, dt) { this.eye.copy(local(g, ...e)); this.dir = 1; if (this.g !== g || this.sc !== sc || Math.abs(z - this.l[2]) > 3) { this.g = g; this.l = [x, y, z, Math.atan2(e[0] - x, e[2] - z)]; } const l = this.l, dx = x - l[0], dz = z - l[2], d = Math.hypot(dx, dz), st = Math.min(d, 1.5 * dt); this.v = d > .04 ? 1.5 : 0; if (d > .001) { l[0] += dx / d * st; l[2] += dz / d * st; } let a = Math.atan2(e[0] - l[0], e[2] - l[2]) - l[3]; l[3] += Math.atan2(Math.sin(a), Math.cos(a)) * Math.min(1, dt * 6); l[1] = y; const p = local(g, l[0], l[1], l[2]); this.put(p.x, p.y, p.z, g.rotation.y + l[3], sc); },
   // 지금 할 몸짓 고르기: 달리면 버스로 변신하고, 걸으면 걷고, 가만히 있으면 가끔 몸짓을 한다
   act(dt) {
-    const fast = G.mode === 'walk' && key.shift && me.moving; if (fast && !this.bus) { this.bus = 1; this.chain('ToBus', 'BusDrive'); } if (this.bus) { this.bus = fast ? 1 : this.bus + dt; if (this.bus > 1.5) { this.bus = 0; this.play('ToCharacter', 1); } else if (!this.once) this.play('BusDrive'); this.idle = 0; return; }
+    const fast = G.mode === 'walk' && this.v > 4.9; if (fast && !this.bus) { this.bus = 1; this.chain('ToBus', 'BusDrive'); } if (this.bus) { this.bus = fast ? 1 : this.bus + dt; if (this.bus > 1.5) { this.bus = 0; this.play('ToCharacter', 1); } else if (!this.once) this.play('BusDrive'); this.idle = 0; return; }
     if (this.cur === 'ToCharacter' && this.once) return; const move = this.v > (this.cur === 'Walk' ? .5 : .9); if (move) { this.idle = 0; if (this.cur !== 'Walk') { this.once = 0; this.play('Walk'); } return; }
     if (this.once || this.cur === 'StopSign') { this.idle = 0; return; } this.play('Idle'); if ((this.idle += dt) > 3.6) { this.idle = 0; if (!calm) this.trick(); }
   },
   step(dt) {
-    if (!this.m) return; const r = G.run, w = G.mode; this.on = w === 'walk' || w === 'ride' && !r.chase || w === 'drive' && (!r.chase || !!r.open); if (w === 'walk') { this.g = null; this.eye.set(me.x, me.y + 1.62, me.z); if (me.moving || !G.pause) this.walk(dt); } else if (w === 'ride') { const back = Math.cos(look.yaw) < 0; this.seat(r.bus.g, back ? -.14 : -.5, back ? .345 : 1, back ? -6.92 : -.42, EYE.ride, back ? .68 : .5, dt); }
+    if (!this.m) return; const r = G.run, w = G.mode; this.on = w === 'walk' || w === 'ride' && !r.chase || w === 'drive' && (!r.chase || !!r.open); if (w === 'walk') { this.g = null; this.eye.set(me.x, me.y + 1.62, me.z); if (!G.pause) this.walk(dt); } else if (w === 'ride') { const back = Math.cos(look.yaw) < 0; this.seat(r.bus.g, back ? -.14 : -.5, back ? .345 : 1, back ? -6.92 : -.42, EYE.ride, back ? .68 : .5, dt); }
     else if (w === 'drive') { const wide = Math.tan(cam.fov * Math.PI / 360) * cam.aspect; r.kind === 'car' ? this.seat(myCar, .36 - Math.min(.62, .83 * wide - .14), .925, -1.33, EYE.car, wide < .7 ? .22 : .26, dt) : r.open ? this.seat(myBus, -3.3, .3, -4.5, EYE.open, .84, dt) : this.seat(myBus, .63 - Math.min(1, 1.44 * wide - .21), 1, -.42, EYE.bus, wide < .7 ? .32 : .42, dt); } this.m.visible = this.on; if (!this.on) return;
     this.act(dt); this.pose(dt, this.cur === 'Walk' ? clamp(this.v / 2.1, .85, 1.9) * this.dir : this.cur === 'BusDrive' ? 1.6 : 1); this.gaze(dt);
     this.m.position.set(this.x, this.y + this.hop * this.sc, this.z); this.m.rotation.set(this.lean, this.ry, this.sway, 'YXZ'); this.m.scale.setScalar(this.sc);
@@ -114,7 +130,7 @@ const Brumi = {
 const sec = s => Math.max(1, Math.ceil(s.left)) + '초';
 const TALK = {
   ride: [
-    r => G.t - G.t0 < 3.2 ? ['안녕하세요, 브루미예요! 저랑 같이 버스 타러 가요.', 'WinkWave'] : ['노란 빛기둥이 있는 횡단보도로 가요.', 'MapRead'],
+    r => G.t - G.t0 < 3.2 ? ['안녕하세요, 브루미예요! 버스 타는 법을 알려 드릴게요.', 'WinkWave'] : ['노란 빛기둥이 있는 횡단보도로 오세요. 먼저 가서 기다릴게요.', 'MapRead'],
     () => cross('N'),
     () => ['경사로로 올라가요. 계단이 없어서 휠체어도 편하게 가요.'],
     r => r.b1.dwell > 0 && r.b1.door > .85 ? ['문이 열렸어요! 문 쪽으로 가면 같이 타요.', 'Jump'] : ['버스가 곧 와요. 승강장 안쪽에서 기다려요.', 'IdleThink'],
@@ -135,5 +151,5 @@ const TALK = {
     () => ['잘했어요! 조금만 더 달리면 도착이에요.', 'Jump'],
   ],
 };
-function cross(n) { const s = Signal.get(n, 'pedNS'); return zone(me.x, me.z).k === 'cross' ? ['좋아요! 그대로 끝까지 건너요.', '', 'c'] : s.c !== 'g' ? [`빨간불이에요. ${sec(s)}만 기다려요.`, 'StopSign', 'r'] : s.left < 4.5 ? ['시간이 모자라요. 다음 초록불에 건너요.', 'StopSign', 'r'] : ['초록불이에요, 같이 건너요!', 'Jump', 'g']; }
+function cross(n) { const s = Signal.get(n, 'pedNS'); return zone(me.x, me.z).k === 'cross' ? ['좋아요! 그대로 끝까지 건너요.', '', 'c'] : s.c !== 'g' ? [`빨간불이에요. ${sec(s)}만 기다려요.`, 'StopSign', 'r'] : s.left < 4.5 ? ['시간이 모자라요. 다음 초록불에 건너요.', 'StopSign', 'r'] : ['초록불이에요! 좌우를 살피고 건너요.', 'Jump', 'g']; }
 function coach() { const r = G.run, l = r && TALK[r.kind]; if (!l || !l[r.i] || G.pause) return Brumi.hush(); const [t, c, id] = r.ped ? ['횡단보도에 사람이 있어요. 먼저 보내 주세요.', 'StopSign', 'ped'] : l[r.i](r); Brumi.say(t, c, r.kind + r.i + (id || t)); }

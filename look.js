@@ -3,17 +3,14 @@
    사진 출처와 이용 조건은 첫 화면 아래 '사진·모델 출처'에 있다. */
 'use strict';
 // 터치만 되는 기기(휴대폰·태블릿)는 가벼운 그림으로. 주소 뒤에 ?q=low, ?q=high 를 붙이면 고를 수 있다
-const LOW = /[?&]q=low/.test(location.search) || (!/[?&]q=high/.test(location.search) && matchMedia('(pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches);
+const LOW = PRE.low; // 판단은 index.html 맨 위에서 한다. 자료도 거기서 미리 받기 시작한다
 
 /* ---------- 사진 불러오기 ---------- */
 const ART = {};
-function loadArt(step) {
-  const names = ['facade', 'facade_e', 'facade_r', 'paver', 'asphalt', 'plain', 'grass', 'leaf', 'people', 'brumi', 'sky_day', ...(LOW ? [] : ['facade_n', 'paver_n', 'asphalt_n'])]; let n = 0; const all = names.length + 3, tick = () => step(++n / all);
-  return Promise.all([...names.map(k => loadPic(k).then(tick)), fetch('a/people.json').then(r => r.json()).then(j => { ART.rig = j; }).catch(() => { }).then(tick), fetch('a/solid.json').then(r => r.json()).then(j => { ART.solid = j; }).catch(() => { }).then(tick), fetch('a/brumi.json').then(r => r.json()).then(j => { ART.pal = j; }).catch(() => { }).then(tick)]);
-}
-// 휴대폰은 가로세로를 절반으로 줄여 둔 사진(a/lo)을 받는다
-const LO = new Set(LOW ? ['facade', 'paver', 'asphalt', 'plain', 'grass', 'leaf', 'people'] : []);
-const loadPic = k => new Promise(r => { const i = new Image(); i.onload = () => { ART[k] = i; r(); }; i.onerror = () => { ART[k] = canvas(8, 8, g => { g.fillStyle = /_n$/.test(k) ? '#8080ff' : /_r$/.test(k) ? '#00dd00' : /_e$/.test(k) ? '#000' : '#a8a59c'; g.fillRect(0, 0, 8, 8); }); r(); }; i.src = (LO.has(k) ? 'a/lo/' : 'a/') + k + '.webp'; });
+// 거리에 필요한 사진부터 기다린다. 사람과 브루미(crew)는 거리를 짓는 동안 마저 받는다
+const json = (k, n) => PRE[k].then(j => { ART[n] = j; }).catch(() => { });
+const loadArt = () => Promise.all(PRE.pics.filter(k => k !== 'people').map(loadPic)), crew = Promise.all([loadPic('people'), json('people.json', 'rig'), json('solid.json', 'solid'), json('brumi.json', 'pal')]);
+function loadPic(k) { return new Promise(r => { const i = PRE.pic(k), ok = () => { const done = () => { ART[k] = i; r(); }; i.decode ? i.decode().then(done, done) : done(); }; if (i.complete && i.naturalWidth) return ok(); i.onload = ok; i.onerror = () => { ART[k] = canvas(8, 8, g => { g.fillStyle = /_n$/.test(k) ? '#8080ff' : /_r$/.test(k) ? '#00dd00' : /_e$/.test(k) ? '#000' : '#a8a59c'; g.fillRect(0, 0, 8, 8); }); r(); }; if (i.complete) i.onerror(); }); }
 // 아스팔트 사진의 얼룩이 갈라진 자국처럼 보이지 않게, 자리를 옮긴 사진 석 장을 고르게 섞는다
 const clean = im => canvas(im.width, im.height, (g, w, h) => { [[0, 0], [.37, .43], [.71, .19]].forEach(([u, v], i) => { g.globalAlpha = 1 / (i + 1); const x = Math.round(u * w), y = Math.round(v * h); for (const a of i ? [0, w] : [0]) for (const b of i ? [0, h] : [0]) g.drawImage(im, a - x, b - y); }); g.globalAlpha = 1; });
 const half = (im, k) => k === 1 ? im : canvas(im.width * k, im.height * k, (g, w, h) => g.drawImage(im, 0, 0, w, h));
@@ -79,10 +76,11 @@ const STOPART = {
   here(g, d, w, h, tx) { g.fillStyle = '#0a5540'; g.fillRect(-1, -1, w + 2, h + 2); g.strokeStyle = '#fff'; g.lineWidth = h * .05; g.strokeRect(h * .07, h * .07, w - h * .14, h * .86); tx(d.t, w / 2, h * .53, h * .44, '#fff'); },
   wc(g, d, w, h) { g.fillStyle = '#1d5fb4'; g.fillRect(-1, -1, w + 2, h + 2); g.strokeStyle = '#fff'; g.lineWidth = w * .035; g.strokeRect(w * .05, h * .05, w * .9, h * .9); BusArt.chair(g, w / 2, h / 2, h * .7, '#fff'); },
 };
+const fitW = new Map(); // 글자 폭은 한 번만 잰다
 function drawSign(g, d, w, h) {
   if (STOPART[d.k]) return STOPART[d.k](g, d, w, h, (t, x, y, s, c, a = 'center', f = '700', m) => { g.font = `${f} ${s}px ${FONT}`; g.textAlign = a; g.textBaseline = 'middle'; g.fillStyle = c; g.fillText(t, x, y, m); });
   if (d.k) return drawRoadSign(g, d, w, h);
-  const F = d.plain ? FONT : `"Do Hyeon",${FONT}`, fit = (t, W, H, wt = '') => { let s = H; g.font = `${wt} ${s}px ${F}`; const m = g.measureText(t).width; if (m > W) { s *= W / m; g.font = `${wt} ${s}px ${F}`; } return s; };
+  const F = d.plain ? FONT : `"BRT Shop",${FONT}`, fit = (t, W, H, wt = '') => { let s = H; const k = wt + d.plain + t; let u = fitW.get(k); if (u === undefined) { g.font = `${wt} 100px ${F}`; fitW.set(k, u = g.measureText(t).width / 100); } const m = u * H; if (m > W) s *= W / m; g.font = `${wt} ${s = Math.max(4, Math.round(s))}px ${F}`; return s; };
   if (d.bg) { g.fillStyle = d.bg; g.fillRect(-1, -1, w + 2, h + 2); if (!d.plain) { const s = g.createLinearGradient(0, 0, 0, h); s.addColorStop(0, 'rgba(255,255,255,.14)'); s.addColorStop(.5, 'rgba(0,0,0,0)'); s.addColorStop(1, 'rgba(0,0,0,.18)'); g.fillStyle = s; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 2; g.strokeRect(1, 1, w - 2, h - 2); } }
   g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = d.fg;
   if (d.lines) { const k = h / d.lines.length; d.lines.forEach((t, i) => { g.save(); g.translate(w / 2, k * (i + .5)); const s = Math.min(k * .86, 400), m = (g.font = `700 100px ${FONT}`, g.measureText(t).width); g.scale(Math.min(1.1, w * .94 / m), s / 78); g.fillText(t, 0, 4); g.restore(); }); return; }
@@ -128,7 +126,7 @@ function makeSky(key, p, renderer) {
   // 유리에 비칠 그림: 하늘 + 길 건너 건물 윤곽 + 땅
   const env = canvas(1024, 512, g => { g.drawImage(c, 0, 0, 1024, 512); g.fillStyle = p.env; g.fillRect(0, 256, 1024, 256); for (let x = 0; x < 1024;) { const w = 8 + Noise.at(x * .013, .2) * 50, q = 6 + Math.pow(Noise.at(x * .037, .7), 2) * 95; g.fillStyle = p.sil; g.globalAlpha = .55 + Noise.at(x * .05, .4) * .45; g.fillRect(x, 256 - q, w, q + 2); x += w + 2; } g.globalAlpha = 1; });
   const map = new T.CanvasTexture(c); map.encoding = T.sRGBEncoding; map.wrapS = T.RepeatWrapping; map.repeat.x = -1; map.offset.x = 1;
-  const et = new T.CanvasTexture(env); et.encoding = T.sRGBEncoding; et.mapping = T.EquirectangularReflectionMapping; const pm = new T.PMREMGenerator(renderer), rt = pm.fromEquirectangular(et).texture; et.dispose(); pm.dispose();
+  const et = new T.CanvasTexture(env); et.encoding = T.sRGBEncoding; et.mapping = T.EquirectangularReflectionMapping; const rt = Warm.pm.fromEquirectangular(et).texture; et.dispose();
   return skyCache[key] = { map, env: rt };
 }
 
